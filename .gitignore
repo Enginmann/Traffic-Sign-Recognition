@@ -1,6 +1,6 @@
 # ==============================================================================
 # Traffic Sign Recognition (V7) - .gitignore
-# Excludes raw image dumps, experiment scratch, large feature caches, and heavy models
+# Excludes raw image dumps, experiment scratch, feature caches, and models
 # ==============================================================================
 
 # Byte-compiled / optimized / DLL files
@@ -44,7 +44,10 @@ Thumbs.db
 # Intermediate feature caches (>100MB files reject GitHub push)
 features/
 *.npz
-!models/v7/model.npz
+
+# Trained models directory & serialized binaries
+models/
+*.joblib
 
 # Experimental scratch directories and historical iterations
 experiments/
@@ -53,12 +56,6 @@ tools/
 HeldOutTest/
 UnListedTests/
 tests/
-
-# Model binaries and large pickles (>100MB reject GitHub push)
-models/*.joblib
-models/**/*.joblib
-models/v72/
-models/production_model*.joblib
 
 # Temporary evaluation outputs
 predictions*.csv
