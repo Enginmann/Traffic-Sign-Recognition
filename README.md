@@ -55,6 +55,7 @@ The repository includes all evaluated test sets grouped cleanly inside 	est_data
 2. 	est_data/02_extreme_hard/ (50 images) — Synthetic extreme stress images (night, severe motion blur, sensor noise, heavy glare) (**92% accuracy**).
 3. 	est_data/03_held_out_clean/ (1,380 images) — Clean frames from 20% strictly held-out physical video tracks (**95.51% accuracy**).
 4. 	est_data/04_held_out_degraded/ (2,880 images) — Degraded frames across 12 realistic camera/sensor condition tracks (**77.05% accuracy**).
+5. 	est_data/05_gtsrb_4000_stress/ (4,000 images) — Comprehensive GTSRB stress suite across 16 extreme degradation conditions (**75.83% accuracy**).
 
 ---
 
