@@ -1,0 +1,65 @@
+# ==============================================================================
+# Traffic Sign Recognition (V7) - .gitignore
+# Excludes raw image dumps, experiment scratch, large feature caches, and heavy models
+# ==============================================================================
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.log
+
+# C extensions
+*.so
+
+# Virtual Environments
+.env
+.venv
+env/
+venv/
+ENV/
+
+# IDE / Editor artifacts
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Raw image dumps & preprocessed folders (Keeps repo light and professional)
+0/
+1/
+2/
+3/
+4/
+0_preprocessed/
+1_preprocessed/
+2_preprocessed/
+3_preprocessed/
+4_preprocessed/
+*_preprocessed/
+
+# Intermediate feature caches (>100MB files reject GitHub push)
+features/
+*.npz
+!models/v7/model.npz
+
+# Experimental scratch directories and historical iterations
+experiments/
+results/
+tools/
+HeldOutTest/
+UnListedTests/
+tests/
+
+# Model binaries and large pickles (>100MB reject GitHub push)
+models/*.joblib
+models/**/*.joblib
+models/v72/
+models/production_model*.joblib
+
+# Temporary evaluation outputs
+predictions*.csv
+!predictions_sample.csv
