@@ -47,6 +47,7 @@ features/
 
 # Trained models directory & serialized binaries
 models/
+test_data/
 *.joblib
 
 # Experimental scratch directories and historical iterations
