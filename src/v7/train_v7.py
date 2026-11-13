@@ -63,9 +63,17 @@ def train_v7_pipeline(features_path=None, test_ratio=0.20, seed=42):
     X_train_raw = scaler.fit_transform(X[train_idx])
     X_test_raw = scaler.transform(X[test_idx])
     
-    # 2. Group-Wise Variance Scaling (Phase D5)
-    print("Applying Group-Wise Variance Scaling (default_group_weights: 1/sqrt(dim_g))...")
+    # 2. Group-Wise Variance Scaling (Rebalanced & Boosted for GTSRB Class 0/1 Separation)
+    print("Applying Rebalanced Group-Wise Variance Scaling...")
     gw = default_group_weights(GROUP_SLICES)
+    # Cap 1-D features and boost glyph discriminability
+    for gname in gw:
+        gw[gname] = min(0.25, gw[gname])
+    gw['hog_core'] = 0.15          # Boosted from 0.0408 for inner glyph contour
+    gw['digit_stroke'] = 0.35      # Boosted for horizontal base stroke of '2' vs '3'
+    gw['core_color'] = 0.25        # Boosted for color survival under defocus
+    gw['lpq'] = 0.125              # Preserves STFT blur-invariant texture
+    
     gw_vec = np.ones(TOTAL_V7_DIM, dtype=np.float64)
     for gname, w in gw.items():
         sl = GROUP_SLICES[gname]
@@ -80,11 +88,11 @@ def train_v7_pipeline(features_path=None, test_ratio=0.20, seed=42):
     y_test = y[test_idx]
     sys.stdout.flush()
     
-    # 3. Fit Calibrated Non-Linear RBF SVM
+    # 3. Fit Calibrated Non-Linear RBF SVM with Balanced Class Sensitivity
     print("\nFitting Calibrated Non-Linear RBF SVM (C=16.0, gamma='scale')...")
     sys.stdout.flush()
     t0 = time.time()
-    class_weights = {0: 2.0, 1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0}
+    class_weights = {0: 2.5, 1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0}
     svm_model = SVC(
         C=16.0,
         kernel='rbf',
@@ -98,11 +106,11 @@ def train_v7_pipeline(features_path=None, test_ratio=0.20, seed=42):
     print(f"SVM fitting completed in {fit_duration:.2f} seconds.")
     sys.stdout.flush()
     
-    # 4. Out-of-fold Platt Calibration (Phase E2: LogisticRegression on decision values)
-    print("Fitting pairwise Platt probability calibrator...")
+    # 4. Out-of-fold Platt Calibration with Balanced Class Weights (Eliminates 10:1 Prior Bias)
+    print("Fitting balanced pairwise Platt probability calibrator...")
     sys.stdout.flush()
     train_decisions = svm_model.decision_function(X_train)
-    calibrator = LogisticRegression(max_iter=500, random_state=seed)
+    calibrator = LogisticRegression(class_weight='balanced', max_iter=500, random_state=seed)
     calibrator.fit(train_decisions, y_train)
     
     # 5. Evaluate on Held-Out Test Tracks

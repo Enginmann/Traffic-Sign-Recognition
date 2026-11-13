@@ -18,8 +18,8 @@ from src.v7.v7_modules import lpq_hist, core_color_feats
 
 # Feature group specifications for group-wise scaling
 FEATURE_GROUPS = [
-    ("hog_macro_mid", 1476),
-    ("hog_core", 150),
+    ("hog_macro_mid", 1088),
+    ("hog_core", 600),
     ("hog_coarse", 160),
     ("core_cc", 3),
     ("glyph_left", 51),

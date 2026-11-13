@@ -126,13 +126,10 @@ def make_views(bgr: np.ndarray) -> list[np.ndarray]:
     if bgr is None or bgr.size == 0:
         raise ValueError("Invalid image")
         
-    h, w = bgr.shape[:2]
-    # Check aspect ratio
-    aspect = max(h, w) / (min(h, w) + 1e-5)
-    if aspect > 1.25:
-        bgr_canonical = square_pad_or_stretch(bgr, target=48)
-    else:
-        bgr_canonical = cv2.resize(bgr, (48, 48), interpolation=cv2.INTER_AREA if min(h, w) > 48 else cv2.INTER_CUBIC)
+    padded = square_pad_or_stretch(bgr)
+    ph, pw = padded.shape[:2]
+    interp = cv2.INTER_AREA if min(ph, pw) > 48 else cv2.INTER_CUBIC
+    bgr_canonical = cv2.resize(padded, (48, 48), interpolation=interp)
         
     v1 = view_light(bgr_canonical)
     v2 = view_flat(bgr_canonical)

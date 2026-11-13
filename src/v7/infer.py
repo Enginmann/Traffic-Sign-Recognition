@@ -77,7 +77,9 @@ def load_model(model_path: str = None) -> V7InferenceModel:
 
 def predict_proba(model: V7InferenceModel, bgr: np.ndarray) -> np.ndarray:
     """
-    Compute robust multi-view prediction probabilities using geometric mean pooling.
+    Compute robust prediction probabilities using selective adaptive soft-gating.
+    Evaluates primary anchor view (V_light). If blur is detected (g > 0.15),
+    evaluates complementary views (V_flat, V_gated) and blends smoothly.
     """
     if bgr is None or bgr.size == 0:
         p = np.zeros(5, dtype=np.float32)
@@ -86,17 +88,27 @@ def predict_proba(model: V7InferenceModel, bgr: np.ndarray) -> np.ndarray:
         
     try:
         views = make_views(bgr)
-        probs = []
-        for v in views:
-            f = extract_features_v7(v)
-            pv = model.predict_single_view(f)
-            probs.append(pv)
+        # Primary anchor view (V_light)
+        f_anchor = extract_features_v7(views[0])
+        p_anchor = model.predict_single_view(f_anchor)
+        
+        # Measure contrast-normalized blur indicator
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if len(bgr.shape) == 3 else bgr
+        lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var()) / (float(np.mean(gray)) + 1e-4)
+        exp_val = np.clip((lap_var - 4.5) * 0.8, -50.0, 50.0)
+        g = float(1.0 / (1.0 + np.exp(exp_val)))  # High when blurry
+        
+        if g > 0.15:
+            f_flat = extract_features_v7(views[1])
+            f_gated = extract_features_v7(views[2])
+            p_flat = model.predict_single_view(f_flat)
+            p_gated = model.predict_single_view(f_gated)
             
-        probs = np.array(probs, dtype=np.float32)
-        # Geometric mean across views
-        log_p = np.mean(np.log(probs + 1e-6), axis=0)
-        p = np.exp(log_p - np.max(log_p))
-        return p / np.sum(p)
+            p_blur = (p_anchor + p_flat + p_gated) / 3.0
+            p_final = (1.0 - g) * p_anchor + g * p_blur
+            return p_final / np.sum(p_final)
+        else:
+            return p_anchor
     except Exception:
         p = np.zeros(5, dtype=np.float32)
         p[DEFAULT_CLASS] = 1.0
