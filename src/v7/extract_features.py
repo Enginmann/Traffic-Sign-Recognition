@@ -8,7 +8,7 @@ import numpy as np
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
-PROJECT_ROOT = Path(r"d:\CMPG3\1st Term\4- Image\image project")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.v7.degradations import random_degrade

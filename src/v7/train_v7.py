@@ -10,7 +10,7 @@ from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_sc
 from sklearn.svm import SVC
 from sklearn.linear_model import LogisticRegression
 
-PROJECT_ROOT = Path(r"d:\CMPG3\1st Term\4- Image\image project")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.dataset import track_aware_train_test_split
