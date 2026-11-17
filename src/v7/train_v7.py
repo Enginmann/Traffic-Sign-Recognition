@@ -35,19 +35,21 @@ def train_v7_pipeline(features_path=None, test_ratio=0.20, seed=42):
     print("=" * 80)
     sys.stdout.flush()
     
-    print(f"Loading feature dataset from: {features_path}")
+    print(f"[1/6] Loading feature dataset from: {features_path}")
+    t_start = time.time()
     data = np.load(str(features_path))
     X = data['features']
     y = data['labels']
     tracks_raw = data['tracks']
     is_aug = data['is_aug']
+    print(f"      Loaded in {time.time() - t_start:.1f}s")
     
     global_tracks = np.array([f"{y[i]}_{tracks_raw[i]}" for i in range(len(y))])
     total_tracks = len(np.unique(global_tracks))
     print(f"Dataset Size: {len(y)} samples across {total_tracks} physical tracks (Clean: {np.sum(is_aug==0)}, Degraded: {np.sum(is_aug==1)})")
     sys.stdout.flush()
     
-    print("Stratified Track-Aware Split (20% held-out tracks)...")
+    print("[2/6] Stratified Track-Aware Split (20% held-out tracks)...")
     train_idx, test_idx = track_aware_train_test_split(X, y, global_tracks, test_ratio=test_ratio, seed=seed)
     
     train_tracks = set(global_tracks[train_idx])
@@ -58,13 +60,13 @@ def train_v7_pipeline(features_path=None, test_ratio=0.20, seed=42):
     sys.stdout.flush()
     
     # 1. Feature Standardization
-    print("\nFitting StandardScaler on training data...")
+    print("\n[3/6] Fitting StandardScaler on training data...")
     scaler = StandardScaler()
     X_train_raw = scaler.fit_transform(X[train_idx])
     X_test_raw = scaler.transform(X[test_idx])
     
     # 2. Group-Wise Variance Scaling (Rebalanced & Boosted for GTSRB Class 0/1 Separation)
-    print("Applying Rebalanced Group-Wise Variance Scaling...")
+    print("[4/6] Applying Rebalanced Group-Wise Variance Scaling...")
     gw = default_group_weights(GROUP_SLICES)
     # Cap 1-D features and boost glyph discriminability
     for gname in gw:
@@ -89,7 +91,9 @@ def train_v7_pipeline(features_path=None, test_ratio=0.20, seed=42):
     sys.stdout.flush()
     
     # 3. Fit Calibrated Non-Linear RBF SVM with Balanced Class Sensitivity
-    print("\nFitting Calibrated Non-Linear RBF SVM (C=16.0, gamma='scale')...")
+    print("\n[5/6] Fitting Calibrated Non-Linear RBF SVM (C=16.0, gamma='scale')...")
+    print(f"  Training on {len(y_train)} samples with {X_train.shape[1]} features...")
+    print("  (verbose=True: libsvm will print optimization progress below)")
     sys.stdout.flush()
     t0 = time.time()
     class_weights = {0: 2.5, 1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0}
@@ -99,15 +103,16 @@ def train_v7_pipeline(features_path=None, test_ratio=0.20, seed=42):
         gamma='scale',
         class_weight=class_weights,
         decision_function_shape='ovo',
+        verbose=True,
         random_state=seed
     )
     svm_model.fit(X_train, y_train)
     fit_duration = time.time() - t0
-    print(f"SVM fitting completed in {fit_duration:.2f} seconds.")
+    print(f"\nSVM fitting completed in {fit_duration:.2f} seconds.")
     sys.stdout.flush()
     
     # 4. Out-of-fold Platt Calibration with Balanced Class Weights (Eliminates 10:1 Prior Bias)
-    print("Fitting balanced pairwise Platt probability calibrator...")
+    print("[6/6] Fitting balanced pairwise Platt probability calibrator...")
     sys.stdout.flush()
     train_decisions = svm_model.decision_function(X_train)
     calibrator = LogisticRegression(class_weight='balanced', max_iter=500, random_state=seed)
