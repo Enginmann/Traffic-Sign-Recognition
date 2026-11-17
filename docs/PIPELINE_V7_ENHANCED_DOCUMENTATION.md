@@ -40,13 +40,13 @@ This document provides complete, rigorous architectural and mathematical documen
 The system classifies cropped traffic sign images into 5 target categories using exclusively classical computer vision and classical machine learning algorithms. No deep learning, convolutional neural networks, or pretrained weights are utilized anywhere in the system.
 
 ### Key Benchmark Performance Summary:
-- **GTSRB Clean 250 Suite:** **97.60% Accuracy** | **97.59% Macro-F1** (100.0% Class 0 recall)
-- **GTSRB Camera 1,800 Suite (12 conditions):** **96.39% Accuracy** | **96.39% Macro-F1** | **96.66% Prior F1**
+- **Overall Benchmark Corpus (11,096 images):** **87.39% Accuracy** | **87.19% Weighted F1** | **86.66% Macro-F1**
 - **Unlisted Hard Unseen Test Set (36 images):** **100.00% Accuracy** | **100.00% Macro-F1**
-- **Unlisted Extreme Hard Test Set (50 images):** **92.00% Accuracy** | **91.44% Macro-F1** | **98.81% Prior F1**
-- **Combined Unlisted Challenge (86 images):** **95.35% Accuracy** | **95.22% Macro-F1**
-- **Held-Out Clean Physical Tracks (1,380 images):** **95.51% Accuracy** | **95.51% Macro-F1**
-- **GTSRB 4,000 Stress Benchmark (16 conditions):** **82.10% Balanced Accuracy** | **84.31% Prior F1** (+6.3 pp over V7)
+- **Unlisted Extreme Hard Test Set (50 images):** **92.00% Accuracy** | **91.67% Weighted F1** | **91.67% Macro-F1**
+- **Held-Out Clean Physical Tracks (1,380 images):** **98.19% Accuracy** | **98.19% Weighted F1** | **97.50% Macro-F1**
+- **Held-Out Degraded Physical Tracks (2,880 images):** **79.62% Accuracy** | **79.40% Weighted F1** | **77.10% Macro-F1**
+- **GTSRB 6,750 Grand Stress Benchmark (27 conditions):** **88.40% Accuracy** | **88.24% Weighted F1**
+- **Inference Bundle Equivalence:** **100.0% Exact Match** between pure NumPy `model.npz` and scikit-learn
 - **Fleet Inference Latency:** **6.9 ms / image (145 FPS on single CPU core)**
 
 ### Target Classes:

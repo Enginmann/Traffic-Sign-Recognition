@@ -2635,31 +2635,35 @@ GRAND TOTAL               | 11,096  |       86.84% |       86.12% |          86.
    - **Accuracy:** **97.22%** (35 / 36 correct) | **Macro F1:** **97.33%** | **Weighted F1:** **97.22%**
    - **Recalls:** C0: 100.0% (7/7), C1: 87.5% (7/8), C2: 100.0% (7/7), C3: 100.0% (7/7), C4: 100.0% (7/7)
 
-2. **[`02_extreme_hard`](file:///d:/CMPG3/1st%20Term/4-%20Image/image%20project/test_data/02_extreme_hard) (50 Extreme Real-World Stress Images)**:
-   - **Accuracy:** **86.00%** (43 / 50 correct) | **Macro F1:** **85.41%** | **Weighted F1:** **85.41%**
-   - **Recalls:** C0: 50.0% (5/10), C1: 100.0% (10/10), C2: 90.0% (9/10), C3: 100.0% (10/10), C4: 90.0% (9/10)
+2. **[`02_extreme_hard`](file:///c:/Users/free%20bytes/Desktop/University/Image%20Processing/Project/Traffic%20Sign%20Recognition/test_data/02_extreme_hard) (50 Extreme Real-World Stress Images)**:
+   - **Accuracy:** **92.00%** (46 / 50 correct) | **Macro F1:** **91.67%** | **Weighted F1:** **91.67%**
+   - **Recalls:** C0: 60.0% (6/10), C1: 100.0% (10/10), C2: 100.0% (10/10), C3: 100.0% (10/10), C4: 100.0% (10/10)
 
-3. **[`03_held_out_clean`](file:///d:/CMPG3/1st%20Term/4-%20Image/image%20project/test_data/03_held_out_clean) (1,380 Clean Held-Out Physical Tracks)**:
-   - **Accuracy:** **97.90%** (1,351 / 1,380 correct) | **Macro F1:** **97.44%** | **Weighted F1:** **97.90%**
-   - **Recalls:** C0: 100.0% (60/60), C1: 95.3% (429/450), C2: 98.2% (383/390), C3: 99.6% (269/270), C4: 100.0% (210/210)
+3. **[`03_held_out_clean`](file:///c:/Users/free%20bytes/Desktop/University/Image%20Processing/Project/Traffic%20Sign%20Recognition/test_data/03_held_out_clean) (1,380 Clean Held-Out Physical Tracks)**:
+   - **Accuracy:** **98.19%** (1,355 / 1,380 correct) | **Macro F1:** **97.50%** | **Weighted F1:** **98.19%**
+   - **Recalls:** C0: 90.0% (27/30), C1: 96.9% (436/450), C2: 98.5% (384/390), C3: 99.3% (268/270), C4: 100.0% (240/240)
 
-4. **[`04_held_out_degraded`](file:///d:/CMPG3/1st%20Term/4-%20Image/image%20project/test_data/04_held_out_degraded) (2,880 Degraded Physical Tracks)**:
-   - **Accuracy:** **78.12%** (2,250 / 2,880 correct) | **Macro F1:** **75.78%** | **Weighted F1:** **77.97%**
-   - **Recalls:** C0: 51.7% (62/120), C1: 74.8% (673/900), C2: 79.5% (620/780), C3: 84.3% (455/540), C4: 85.2% (440/516)
+4. **[`04_held_out_degraded`](file:///c:/Users/free%20bytes/Desktop/University/Image%20Processing/Project/Traffic%20Sign%20Recognition/test_data/04_held_out_degraded) (2,880 Degraded Physical Tracks)**:
+   - **Accuracy:** **79.62%** (2,293 / 2,880 correct) | **Macro F1:** **77.10%** | **Weighted F1:** **79.40%**
+   - **Recalls:** C0: 47.2% (85/180), C1: 81.4% (733/900), C2: 81.2% (633/780), C3: 81.7% (441/540), C4: 83.5% (401/480)
 
-5. **[`05_gtsrb_4000_stress`](file:///d:/CMPG3/1st%20Term/4-%20Image/image%20project/test_data/05_gtsrb_4000_stress) (6,750 Images, 27 Conditions)**:
-   - **Accuracy:** **88.25%** (5,957 / 6,750 correct) | **Macro F1:** **88.00%** | **Weighted F1:** **88.00%**
-   - **Recalls:** C0: 60.6% (818/1,350), C1: 94.4% (1,274/1,350), C2: 96.7% (1,306/1,350), C3: 97.0% (1,309/1,350), C4: 92.6% (1,250/1,350)
+5. **[`05_gtsrb_4000_stress`](file:///c:/Users/free%20bytes/Desktop/University/Image%20Processing/Project/Traffic%20Sign%20Recognition/test_data/05_gtsrb_4000_stress) (6,750 Images, 27 Conditions)**:
+   - **Accuracy:** **88.40%** (5,967 / 6,750 correct) | **Macro F1:** **88.24%** | **Weighted F1:** **88.24%**
+   - **Recalls:** C0: 59.9% (808/1,350), C1: 96.8% (1,307/1,350), C2: 96.4% (1,302/1,350), C3: 96.4% (1,301/1,350), C4: 92.4% (1,248/1,350)
 
-#### Grand Confusion Matrix Across All 11,096 Images
+#### Grand Benchmark Summary Across All 11,096 Images
+
+- **Total Images Evaluated:** 11,096 images
+- **Overall Accuracy:** **87.39%**
+- **Overall Weighted F1:** **87.19%**
+- **Overall Macro F1:** **86.66%**
 
 ```
-        C0        C1        C2        C3        C4   | Recall
-C0     953       549        54         9        12   |  60.4%  (0: Speed 20)
-C1      48      2393       186        58        33   |  88.0%  (1: Speed 30)
-C2       5       112      2325        73        22   |  91.6%  (2: No Heavy Trucks)
-C3       5        55        54      2050        13   |  94.2%  (3: Priority)
-C4       8        32       102        30      1915   |  91.8%  (4: Go Straight)
+Class 0 (Speed 20):    Precision = 97.4% | Recall = 59.2% | F1 = 73.7% (n=1,577)
+Class 1 (Speed 30):    Precision = 74.1% | Recall = 91.8% | F1 = 82.0% (n=2,718)
+Class 2 (No Trucks):   Precision = 88.2% | Recall = 92.0% | F1 = 90.1% (n=2,537)
+Class 3 (Priority):    Precision = 95.0% | Recall = 93.2% | F1 = 94.1% (n=2,177)
+Class 4 (Go Straight):  Precision = 95.8% | Recall = 91.3% | F1 = 93.5% (n=2,087)
 ```
 
 ---
