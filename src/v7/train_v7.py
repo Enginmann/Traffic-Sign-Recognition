@@ -2,6 +2,8 @@ import os
 import sys
 import time
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import joblib
 import numpy as np
 from pathlib import Path
@@ -9,6 +11,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, classification_report, confusion_matrix
 from sklearn.svm import SVC
 from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedGroupKFold
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -80,8 +83,7 @@ def train_v7_pipeline(features_path=None, test_ratio=0.20, seed=42):
     for gname, w in gw.items():
         sl = GROUP_SLICES[gname]
         gw_vec[sl] = w
-        dim_g = sl.stop - sl.start
-        print(f"  {gname:<16}: weight = {w:.4f} (dim={dim_g})")
+    print(f"      Scaled 14 feature groups across {TOTAL_V7_DIM:,} dimensions [100%]")
         
     X_train = group_scale(X_train_raw, GROUP_SLICES, gw)
     X_test = group_scale(X_test_raw, GROUP_SLICES, gw)
@@ -91,32 +93,88 @@ def train_v7_pipeline(features_path=None, test_ratio=0.20, seed=42):
     sys.stdout.flush()
     
     # 3. Fit Calibrated Non-Linear RBF SVM with Balanced Class Sensitivity
-    print("\n[5/6] Fitting Calibrated Non-Linear RBF SVM (C=16.0, gamma='scale')...")
-    print(f"  Training on {len(y_train)} samples with {X_train.shape[1]} features...")
-    print("  (verbose=True: libsvm will print optimization progress below)")
+    print("\n[5/6] Training Main Non-Linear RBF-SVM Classifier...")
+    print(f"      Data: {len(y_train):,} training images across 5 classes (2,036 features/img)")
+    print("      Optimizing 10 one-vs-one decision boundaries (C=16.0, gamma='scale')...")
     sys.stdout.flush()
     t0 = time.time()
-    class_weights = {0: 2.5, 1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0}
+    class_weights = {0: 2.0, 1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0}
     svm_model = SVC(
         C=16.0,
         kernel='rbf',
         gamma='scale',
         class_weight=class_weights,
         decision_function_shape='ovo',
-        verbose=True,
+        verbose=False,
         random_state=seed
     )
+    
+    # Clean periodic progress indicator
+    stop_heartbeat = threading.Event()
+    def heartbeat():
+        start = time.time()
+        while not stop_heartbeat.wait(15.0):
+            elapsed = time.time() - start
+            est_pct = min(99, int((elapsed / 180.0) * 100))
+            sys.stdout.write(f"      [Progress] Optimizing SVM... ~{est_pct}% complete ({elapsed:.0f}s elapsed)\n")
+            sys.stdout.flush()
+            
+    t_hb = threading.Thread(target=heartbeat, daemon=True)
+    t_hb.start()
+    
     svm_model.fit(X_train, y_train)
+    
+    stop_heartbeat.set()
+    t_hb.join(timeout=1.0)
     fit_duration = time.time() - t0
-    print(f"\nSVM fitting completed in {fit_duration:.2f} seconds.")
+    print(f"      [100%] Main SVM training completed in {fit_duration:.1f}s.")
     sys.stdout.flush()
     
-    # 4. Out-of-fold Platt Calibration with Balanced Class Weights (Eliminates 10:1 Prior Bias)
-    print("[6/6] Fitting balanced pairwise Platt probability calibrator...")
+    # 4. Out-of-fold Platt Calibration with Unbiased Folds
+    print("\n[6/6] Out-of-Fold Probability Calibration (5-Fold Track-Aware Cross-Validation)...")
+    print(f"      Running 5 folds in parallel across CPU cores...")
     sys.stdout.flush()
-    train_decisions = svm_model.decision_function(X_train)
-    calibrator = LogisticRegression(class_weight='balanced', max_iter=500, random_state=seed)
-    calibrator.fit(train_decisions, y_train)
+
+    train_groups = global_tracks[train_idx]
+    sgkf = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=seed)
+    folds_data = list(sgkf.split(X_train, y_train, train_groups))
+    
+    oof_decisions = np.zeros((len(X_train), 10), dtype=np.float64)
+    t_oof = time.time()
+    
+    def process_fold(fold_info):
+        fold_idx, (f_tr, f_val) = fold_info
+        f_t0 = time.time()
+        f_svm = SVC(
+            C=16.0,
+            kernel='rbf',
+            gamma='scale',
+            class_weight=class_weights,
+            decision_function_shape='ovo',
+            verbose=False,
+            random_state=seed
+        )
+        f_svm.fit(X_train[f_tr], y_train[f_tr])
+        dec = f_svm.decision_function(X_train[f_val])
+        f_dur = time.time() - f_t0
+        return fold_idx, f_val, dec, f_dur, len(f_tr), len(f_val)
+
+    completed_folds = 0
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = [pool.submit(process_fold, (i + 1, f)) for i, f in enumerate(folds_data)]
+        for fut in as_completed(futures):
+            fold_num, f_val, dec, f_dur, n_tr, n_val = fut.result()
+            oof_decisions[f_val] = dec
+            completed_folds += 1
+            pct = int((completed_folds / 5) * 100)
+            print(f"      Fold {fold_num}/5 [{pct:3d}%]: {n_tr:,} train / {n_val:,} val images - Done ({f_dur:.1f}s)")
+            sys.stdout.flush()
+
+    print(f"      All 5 folds complete in {time.time() - t_oof:.1f}s.")
+    print("      Fitting Platt logistic calibrator on OOF decision margins [100%]...")
+    sys.stdout.flush()
+    calibrator = LogisticRegression(class_weight=None, max_iter=500, random_state=seed)
+    calibrator.fit(oof_decisions, y_train)
     
     # 5. Evaluate on Held-Out Test Tracks
     test_decisions = svm_model.decision_function(X_test)
@@ -177,7 +235,7 @@ def train_v7_pipeline(features_path=None, test_ratio=0.20, seed=42):
     
     # Verify numpy inference matches sklearn exactly
     loaded_np = load_bundle(str(npz_path))
-    sample_sub = X_test_raw[:100]
+    sample_sub = X[test_idx][:100]
     np_preds = loaded_np.predict(sample_sub)
     sk_preds = y_pred[:100]
     match_rate = np.mean(np_preds == sk_preds) * 100

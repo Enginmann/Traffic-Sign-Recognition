@@ -70,38 +70,61 @@ def evaluate_csv(csv_path, label):
 
 def main():
     test_sets = [
-        ("test_data/01_hard_unseen",    "predictions_01.csv", "01: Hard Unseen (36 images)"),
-        ("test_data/02_extreme_hard",   "predictions_02.csv", "02: Extreme Hard (50 images)"),
-        ("test_data/03_held_out_clean", "predictions_03.csv", "03: Held-Out Clean (1,380 images)"),
-        ("test_data/04_held_out_degraded", "predictions_04.csv", "04: Held-Out Degraded (2,880 images)"),
-        ("test_data/05_gtsrb_4000_stress", "predictions_05.csv", "05: GTSRB Stress (4,000 images)"),
+        ("test_data/01_hard_unseen",    "predictions_01.csv", "01: Hard Unseen (36)"),
+        ("test_data/02_extreme_hard",   "predictions_02.csv", "02: Extreme Hard (50)"),
+        ("test_data/03_held_out_clean", "predictions_03.csv", "03: Held-Out Clean (1,380)"),
+        ("test_data/04_held_out_degraded", "predictions_04.csv", "04: Held-Out Degraded (2,880)"),
+        ("test_data/05_gtsrb_4000_stress", "predictions_05.csv", "05: GTSRB Stress (6,750)"),
     ]
 
-    # Generate predictions for each test set
-    print("Generating predictions for all test sets...")
+    # Generate predictions for each test set (suppress redundant stdout)
+    print("Running predictions on all benchmark suites...")
+    import subprocess
     for input_dir, output_csv, label in test_sets:
         if os.path.isdir(input_dir):
-            cmd = f'python predict.py --input-dir "{input_dir}" --output-csv "{output_csv}"'
-            print(f"  Running: {cmd}")
-            os.system(cmd)
+            print(f"  Predicting on {label}...")
+            subprocess.run([sys.executable, "predict.py", "--input-dir", input_dir, "--output-csv", output_csv],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     # Evaluate each
+    summary_rows = []
     all_true, all_pred = [], []
     for _, output_csv, label in test_sets:
-        yt, yp = evaluate_csv(output_csv, label)
-        if yt is not None:
+        if not os.path.exists(output_csv):
+            continue
+        y_true, y_pred = [], []
+        with open(output_csv, 'r') as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                gt = extract_gt_class(row['file_name'])
+                if gt is not None:
+                    y_true.append(gt)
+                    y_pred.append(int(row['class']))
+        if y_true:
+            yt, yp = np.array(y_true), np.array(y_pred)
+            rep = full_report(yt, yp)
+            summary_rows.append((label, rep['n'], rep['acc'] * 100, rep['weighted_f1'] * 100, rep['macro_f1'] * 100))
             all_true.append(yt)
             all_pred.append(yp)
 
-    # Combined evaluation
+    # Print Clean Summary Table
+    print("\n" + "=" * 76)
+    print(f"{'Test Suite':<32} | {'Images':>6} | {'Accuracy':>8} | {'Weighted F1':>11} | {'Macro F1':>8}")
+    print("-" * 76)
+    for name, n_imgs, acc, wf1, mf1 in summary_rows:
+        print(f"{name:<32} | {n_imgs:>6,} | {acc:>7.2f}% | {wf1:>10.2f}% | {mf1:>7.2f}%")
+    
     if all_true:
-        combined_true = np.concatenate(all_true)
-        combined_pred = np.concatenate(all_pred)
-        rep = full_report(combined_true, combined_pred)
-        print(f"\n{'='*70}")
-        print(f"  COMBINED TOTAL ({len(combined_true)} images)")
-        print(f"{'='*70}")
-        print(format_report(rep))
+        comb_t = np.concatenate(all_true)
+        comb_p = np.concatenate(all_pred)
+        comb_rep = full_report(comb_t, comb_p)
+        print("=" * 76)
+        print(f"{'OVERALL COMBINED TOTAL':<32} | {len(comb_t):>6,} | {comb_rep['acc']*100:>7.2f}% | {comb_rep['weighted_f1']*100:>10.2f}% | {comb_rep['macro_f1']*100:>7.2f}%")
+        print("=" * 76)
+        
+        print("\nOverall Per-Class Breakdown:")
+        for c, d in comb_rep["per_class"].items():
+            print(f"  Class {c}: Precision={d['P']*100:5.1f}% | Recall={d['R']*100:5.1f}% | F1={d['F1']*100:5.1f}% (n={d['n']:,})")
 
 if __name__ == "__main__":
     main()

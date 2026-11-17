@@ -62,6 +62,8 @@ class Bundle:
         return out
 
     def predict(self, X):
+        if "cal_coef" in self.z:
+            return self.z["classes"][np.argmax(self.predict_proba(X), axis=1)]
         dec = self.ovo_decisions(X)
         votes = np.zeros((len(dec), self.k))
         p = 0
