@@ -1,25 +1,24 @@
 # ==============================================================================
-# Traffic Sign Recognition (V7) - .gitignore
-# Excludes raw image dumps, experiment scratch, feature caches, and models
+# Traffic Sign Recognition (V7) - Phase 0 submission .gitignore
+# Only the files predict.py / training need are tracked.
+# The model predict.py loads (models/v7/model.npz) is explicitly tracked.
 # ==============================================================================
 
-# Byte-compiled / optimized / DLL files
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
 *.log
-
-# C extensions
 *.so
 
-# Virtual Environments
+# Virtual environments
 .env
 .venv
 env/
 venv/
 ENV/
 
-# IDE / Editor artifacts
+# IDE / OS
 .vscode/
 .idea/
 *.swp
@@ -28,36 +27,42 @@ ENV/
 .DS_Store
 Thumbs.db
 
-# Raw image dumps & preprocessed folders (Keeps repo light and professional)
-0/
-1/
-2/
-3/
-4/
-0_preprocessed/
-1_preprocessed/
-2_preprocessed/
-3_preprocessed/
-4_preprocessed/
+# Training images (TA data) and derived image folders
+/0/
+/1/
+/2/
+/3/
+/4/
 *_preprocessed/
 
-# Intermediate feature caches (>100MB files reject GitHub push)
-features/
-*.npz
-
-# Trained models directory & serialized binaries
-models/
+# Test data: scoring only, never committed
 test_data/
+
+# Feature caches
+features/
 *.joblib
 
-# Experimental scratch directories and historical iterations
-experiments/
+# Models: ignore everything except the one model predict.py loads.
+# (models/* + re-include rules, NOT models/, or git can't re-include the file)
+models/*
+!models/v7/
+models/v7/*
+!models/v7/model.npz
+
+# Not needed for the submission: old runs, experiments, tools, notebooks, archive
+archive/
 results/
 tools/
+tests/
+notebooks/
+*.ipynb
+.ipynb_checkpoints/
+experiments/
 HeldOutTest/
 UnListedTests/
-tests/
+v8_candidate/
+Claude outputs/
 
-# Temporary evaluation outputs
+# Prediction outputs
 predictions*.csv
 !predictions_sample.csv
