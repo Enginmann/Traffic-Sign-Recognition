@@ -54,6 +54,7 @@ archive/
 results/
 tools/
 tests/
+docs/
 notebooks/
 *.ipynb
 .ipynb_checkpoints/
@@ -66,3 +67,5 @@ Claude outputs/
 # Prediction outputs
 predictions*.csv
 !predictions_sample.csv
+evaluate_all.py
+Explanation.md

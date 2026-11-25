@@ -1,117 +1,238 @@
-# Traffic Sign Recognition — Production Pipeline (V7)
+# Traffic Sign Recognition â€” Classical CV + Classical ML (Pipeline V7)
 
-## 1. Overview & Competition Compliance
+Given a cropped image of a German traffic sign, the system predicts one of 5 classes.
+It uses **only classical image processing and classical machine learning** (OpenCV, scikit-image,
+scikit-learn, NumPy). There is no deep learning and no pretrained network.
 
-> **Production Release: Pipeline Version 7 (Enhanced OOF-Calibrated)**  
-> **Multi-View Gated Architecture:** Triple complementary physical rendering ($V_{\text{light}}, V_{\text{flat}}, V_{\text{gated}}$), 2,036-D audited feature representation with 2D STFT Local Phase Quantization (LPQ), Group-Wise Variance Scaling ($w_g \propto 1/\sqrt{\dim_g}$), Multi-Threaded Track-Aware Out-Of-Fold (OOF) Platt Calibration, and Pickle-Free Pure NumPy bundle (`models/v7/model.npz`, 71.27 MB).  
-
-### Key Benchmark Highlights (Evaluated on Full 11,096 Benchmark Corpus):
-- **Overall Benchmark Corpus (11,096 images):** **87.39% Accuracy** | **87.19% Weighted F1** | **86.66% Macro F1**
-- **Folder 1: Hard Unseen Test Images (36 images):** **100.00% Accuracy (36/36 correct)** | **100.00% Macro F1**
-- **Folder 2: Extreme Hard Test Images (50 images):** **92.00% Accuracy (46/50 correct)** | **91.67% Weighted F1**
-- **Folder 3: Project Held-Out Clean Tracks (1,380 images):** **98.19% Accuracy** | **98.19% Weighted F1** (0% Track Leakage)
-- **Folder 4: Project Held-Out Degraded Tracks (2,880 images):** **79.62% Accuracy** | **79.40% Weighted F1** (0% Track Leakage)
-- **Folder 5: GTSRB Stress Suite (6,750 images across 27 conditions):** **88.40% Accuracy** | **88.24% Weighted F1**
-- **Inference Equivalence:** **100.0% match** between serialized pure NumPy bundle (`model.npz`) and scikit-learn training pipeline.
-- **Latency Profile:** Running mean ~6.9–61.0 ms / image (16.4 to 145 FPS on CPU).
-- **Autograder Contract:** Pure Python 3.13, CPU-only, deterministic, pickle-free NumPy `.npz` storage.
-
-This repository contains an end-to-end image classification pipeline that recognizes traffic signs from raw images using **strictly classical computer vision and classical machine learning** (no deep learning or pretrained neural networks), adhering 100% to the course project specification.
-
-### Supported Classes
-- **Class 0:** Speed Limit 20 (Circular, red border, white interior, '20' glyph)
-- **Class 1:** Speed Limit 30 (Circular, red border, white interior, '30' glyph)
-- **Class 2:** No Heavy Trucks (Circular, red border, white interior, red silhouette truck)
-- **Class 3:** Priority at Intersection (Red-bordered equilateral triangle pointing upward, white interior, black crossroad glyph)
-- **Class 4:** Go Straight (Circular, solid blue background, white upward vertical arrow)
+| Class | Sign | What it looks like |
+|:---:|---|---|
+| 0 | Speed limit 20 | red ring, white inside, "20" |
+| 1 | Speed limit 30 | red ring, white inside, "30" |
+| 2 | No heavy trucks | red ring, white inside, truck silhouette |
+| 3 | Priority at the next intersection | red-bordered triangle, black cross |
+| 4 | Go straight | solid blue disc, white upward arrow |
 
 ---
 
-## 2. Autograder Submission Contract (Section 5)
+## 1. Quick start
 
-The repository layout strictly implements the autograder submission contract:
-- `requirements.txt`: Minimal, pinned dependencies for Python 3.13 (CPU only: `numpy`, `opencv-python-headless`, `scikit-learn`, `scikit-image`, `joblib`).
-- `predict.py`: Primary prediction entrypoint accepting `--input-dir` and `--output-csv`. Automatically computes and logs evaluation metrics (Accuracy, Weighted F1, Macro F1, Per-class metrics) in the terminal if ground-truth labels are present in the image filenames.
-- `train.py`: High-performance training pipeline with clean, percentage-based progress reporting, track-aware cross-validation, and multi-threaded out-of-fold calibration.
-- `models/v7/model.npz`: Serialized production model bundle (Scaler + Group Weights + SVC SVs + Platt Calibrator, 71.27 MB, pickle-free pure NumPy).
-- `test_data/`: Complete benchmark datasets grouped by evaluation category.
-- `predictions.csv`: Autograder compliant CSV with header `file_name,class`.
-
-### How to Run Predictions
 ```bash
-python predict.py --input-dir test_data/01_hard_unseen --output-csv predictions.csv
+pip install -r requirements.txt          # Python 3.13, CPU only
+python predict.py --input-dir <folder_with_png_images> --output-csv predictions.csv
 ```
-- **Input Rule:** Only processes files ending in `.png` (case-insensitive) as required by Section 5.5.
-- **Directory Resolver:** Resolves directories safely **only if the given path does not exist** on disk.
-- **Output Rule:** Produces a CSV with exact header `file_name,class` and rows formatted as `filename.png,class_int`.
-- **Automatic Metric Logging:** If filename has class markers (e.g. `_c0_` or `class0_`), prints Accuracy, Weighted F1, and per-class stats directly to the console.
 
-### How to Evaluate All Test Suites
-```bash
-python evaluate_all.py
-```
-Runs predictions across all 5 benchmark suites and displays a unified comparison table with Weighted F1, Macro F1, and Accuracy.
-
-### How to Train the Model from Scratch
-```bash
-python train.py
-```
-- Uses track-aware zero-leakage splitting.
-- Features multi-threaded 5-fold out-of-fold calibration across CPU cores.
-- Displays clean percentage progress without cryptic solver dumps.
-- Exports both `models/v7/model.npz` (pure NumPy) and `models/production_model.joblib`.
+- Reads every `.png` file in `--input-dir`.
+- Writes `predictions.csv` with the header `file_name,class` and one row per image (class 0â€“4).
+- Loads the trained model from `models/v7/model.npz`, which is included in the repo. It never trains,
+  never downloads anything, and gives the same output on every run.
+- Takes roughly 40â€“50 ms per image on a laptop CPU.
 
 ---
 
-## 3. Benchmark Evaluation Results (11,096 Images Total)
+## 2. Repository layout
 
-| Test Suite | Images | Accuracy | Weighted F1 | Macro F1 | Description / Condition |
-| :---| :---: | :---: | :---: | :---: | :---|
-| **01: Hard Unseen** | 36 | **100.00%** | **100.00%** | **100.00%** | Challenging real-world noise, blur, and lighting changes |
-| **02: Extreme Hard** | 50 | **92.00%** | **91.67%** | **91.67%** | Deep night, severe motion blur, sensor noise, solar flare |
-| **03: Held-Out Clean** | 1,380 | **98.19%** | **98.19%** | **97.50%** | Physical video tracks held out with 0% data leakage |
-| **04: Held-Out Degraded** | 2,880 | **79.62%** | **79.40%** | **77.10%** | 12 camera/sensor degradation conditions on held-out tracks |
-| **05: GTSRB Stress** | 6,750 | **88.40%** | **88.24%** | **88.24%** | 27 optical and environmental conditions (weather, yaw, blur) |
-| **COMBINED TOTAL** | **11,096** | **87.39%** | **87.19%** | **86.66%** | Complete multi-suite grand evaluation corpus |
-
-### Overall Per-Class Breakdown (Combined Benchmark):
-- **Class 0 (Speed 20):** Precision = **97.4%** | Recall = **59.2%** | F1 = **73.7%** ($n = 1,577$)
-- **Class 1 (Speed 30):** Precision = **74.1%** | Recall = **91.8%** | F1 = **82.0%** ($n = 2,718$)
-- **Class 2 (No Trucks):** Precision = **88.2%** | Recall = **92.0%** | F1 = **90.1%** ($n = 2,537$)
-- **Class 3 (Priority):** Precision = **95.0%** | Recall = **93.2%** | F1 = **94.1%** ($n = 2,177$)
-- **Class 4 (Go Straight):** Precision = **95.8%** | Recall = **91.3%** | F1 = **93.5%** ($n = 2,087$)
+```
+predict.py                 # entry point used for grading (inference only)
+train.py                   # retrains the model and writes models/v7/model.npz
+requirements.txt
+models/v7/model.npz        # trained model: scaler + SVM + calibrator, pure NumPy (no pickle)
+pre/pipeline.py            # restoration chain used by the V_light view
+src/dataset.py             # track-aware train/test split
+src/v7/
+    preprocessing_v7.py    # the 3 preprocessing "views"
+    v7_modules.py          # helper descriptors (LPQ, core colour, ...)
+    features_v7.py         # 2,036-D feature vector
+    degradations.py        # synthetic camera defects used for training augmentation
+    extract_features.py    # builds the training feature file (clean + degraded copies)
+    train_v7.py            # scaling, SVM, calibration, held-out evaluation, export
+    eval_harness.py        # group scaling, bootstrap confidence intervals
+    svm_export.py          # exports the SVM to .npz and runs it with NumPy only
+    infer.py               # loads the .npz and predicts one image
+    robust_io.py           # safe image reading (gray / RGBA / 16-bit PNGs)
+```
 
 ---
 
-## 4. Pipeline Architecture Summary (V7)
+## 3. The pipeline
 
 ```
-                       Raw BGR Image
-                             │
-            ┌────────────────┼────────────────┐
-            ▼                ▼                ▼
-         View 1           View 2           View 3
-        V_light           V_flat           V_gated
-      (Photometric      (Homomorphic      (Wiener Deblur
-      Stabilization)     Filtering)       & Rectification)
-            │                │                │
-            ▼                ▼                ▼
-        2,036-D          2,036-D          2,036-D
-        Features         Features         Features
-            │                │                │
-            ▼                ▼                ▼
-       Group-Scale      Group-Scale      Group-Scale
-            │                │                │
-            ▼                ▼                ▼
-       OOF-Calibrated   OOF-Calibrated   OOF-Calibrated
-        Platt Prob       Platt Prob       Platt Prob
-            │                │                │
-            └────────────────┼────────────────┘
-                             ▼
-               Geometric Probability Pooling
-                log P(c) = (1/3) sum log P(c)
-                             ▼
-                     Predicted Class ID
+ PNG image
+    â”‚
+    â–¼
+ 1. Preprocessing   â†’ 3 cleaned 48أ—48 versions ("views") of the sign
+    â”‚
+    â–¼
+ 2. Features        â†’ 2,036 numbers per view (shape, colour, digit strokes, texture)
+    â”‚
+    â–¼
+ 3. Scaling         â†’ standardise + re-weight feature groups so no group dominates
+    â”‚
+    â–¼
+ 4. RBF-SVM         â†’ 10 one-vs-one decisions between the 5 classes
+    â”‚
+    â–¼
+ 5. Calibration     â†’ decisions turned into class probabilities; views blended if the image is blurry
+    â”‚
+    â–¼
+ class 0â€“4
 ```
 
-For full mathematical derivations, feature group breakdown, and ablation studies, refer to [docs/FULL_PROJECT_DOCUMENTATION.md](file:///c:/Users/free%20bytes/Desktop/University/Image%20Processing/Project/Traffic Sign Recognition/docs/FULL_PROJECT_DOCUMENTATION.md) and [docs/PIPELINE_V7_ENHANCED_DOCUMENTATION.md](file:///c:/Users/free%20bytes/Desktop/University/Image%20Processing/Project/Traffic Sign Recognition/docs/PIPELINE_V7_ENHANCED_DOCUMENTATION.md).
+### 3.1 Preprocessing: three complementary views
+
+Every image is first padded to a square (so it is never stretched) and resized to **48أ—48**.
+Then three cleaned versions are made, each aimed at a different kind of real-world damage:
+
+| View | Aimed at | Main steps |
+|---|---|---|
+| **V_light** (main view) | dark/bright images, colour casts, mild noise | gray-world white balance â†’ LAB percentile contrast stretch â†’ CLAHE on lightness â†’ noise-gated bilateral filter â†’ light unsharp mask |
+| **V_flat** | shadows and glare across the sign | single-scale Retinex: divide by a heavily blurred illumination estimate, then CLAHE |
+| **V_gated** | blur and heavy noise | colour-based ellipse rectification â†’ noise level estimate â†’ denoising whose strength depends on the noise level (Non-Local Means or bilateral) â†’ Wiener deconvolution only when a blur kernel is detected confidently |
+
+"Gated" means a step only runs when a measurement says it is needed, so a clean image is not
+damaged by filters meant for a bad one.
+
+### 3.2 Features (2,036 per view)
+
+Each view is described by 14 groups of hand-crafted features:
+
+| Group | Dims | What it captures |
+|---|---:|---|
+| HOG (macro + mid scale) | 1,088 | overall edge layout: circle vs triangle, inner symbol |
+| HOG on the sign core | 600 | the inner glyph (digits, truck, cross, arrow) |
+| Coarse HOG (24أ—24, 16أ—16) | 160 | rough shape that survives blur |
+| Glyph gradients (left digit) | 51 | strokes of the first digit, the "2" vs "3" problem |
+| Digit base stroke | 8 | flat bottom of a "2" vs round bottom of a "3" |
+| LPQ texture | 64 | Local Phase Quantization, a texture code that blur barely changes |
+| Core colour fractions | 15 | how much red / blue / white / black is in the centre |
+| Colour moments | 6 | mean and spread of colour |
+| Spatial quadrants | 24 | the same cues per quadrant, so a partly covered sign still matches |
+| Annular rim | 6 | colour of the outer ring |
+| Radial profile | 6 | brightness from centre to edge |
+| Contour geometry | 4 | outer shape measurements |
+| Connected components | 3 | number and size of dark blobs in the centre |
+| Leftâ€“right symmetry | 1 | the arrow and triangle are symmetric, digits are not |
+
+### 3.3 Scaling
+
+The features are standardised (`StandardScaler`, fitted on training data only). Then each **group**
+gets a weight. Without this, the ~1,850 HOG numbers would drown out the few dozen colour and digit
+numbers. Weights are roughly 1/âˆڑ(group size), with extra weight on the digit-stroke, core-HOG,
+core-colour and LPQ groups, because those separate the classes that are hardest to tell apart
+(20 vs 30).
+
+### 3.4 Classifier: RBF-SVM
+
+- A support vector machine with an RBF kernel (`C = 16`, `gamma = "scale"`), trained one-vs-one,
+  so it makes 10 pairwise decisions.
+- **Class imbalance:** class 0 has only 210 training images, against 2,220 for class 1. Class 0
+  gets double weight in the SVM, plus more augmented copies (see آ§4).
+
+### 3.5 Calibration and view blending
+
+- The SVM's raw decision values become probabilities through a logistic-regression (Platt)
+  calibrator.
+- The calibrator is fitted on **out-of-fold** decisions from 5-fold cross-validation grouped by
+  track. It therefore never sees decision values for images the SVM was trained on.
+- At prediction time V_light is always used.
+- A blur score is computed from the variance of the Laplacian divided by the image brightness. If
+  the image looks blurry, the probabilities from V_flat and V_gated are averaged in, weighted by
+  how blurry it is. This lets two views out-vote one view that was fooled.
+
+### 3.6 Export
+
+The scaler, group weights, support vectors and calibrator are saved as plain NumPy arrays in
+`models/v7/model.npz`. `predict.py` re-implements the SVM decision function in NumPy, so no pickle
+is loaded at grading time. After export, training checks that the NumPy predictions match
+scikit-learn's.
+
+---
+
+## 4. Data and training
+
+**Training data:** the provided folders `0/ â€¦ 4/`, 6,960 images in total. Each physical sign was
+filmed as a **track** of 30 consecutive frames; the file name is `<gtsrb_id>_<track>_<frame>.png`.
+
+| Class | Images | Tracks |
+|:---:|---:|---:|
+| 0 | 210 | 7 |
+| 1 | 2,220 | 74 |
+| 2 | 2,010 | 67 |
+| 3 | 1,320 | 44 |
+| 4 | 1,200 | 40 |
+
+### Track-aware split (no leakage)
+
+The 30 frames of one track are almost identical: same sign, same background, same light. If the
+frames were shuffled one by one, near-copies of the test images would sit in the training set and
+the test score would be falsely high.
+
+So the split works on **whole tracks**:
+
+- For each class, 20% of its tracks are held out as the test set: 46 tracks, 1,380 images.
+- The other 80% are used for training.
+- No track appears on both sides. The code asserts this.
+
+The split uses a fixed seed (`--seed 42`), so **every training run uses the same split and gives the
+same model**. Choosing a different seed draws a different set of held-out tracks, but always whole
+tracks, never individual frames.
+
+### Augmentation
+
+`extract_features.py` adds synthetic camera defects to every training image:
+
+- **Kinds of defect:** blur, noise, JPEG, low light, glare, shadow, fog, rain, colour cast,
+  vignette, low resolution, perspective, occlusion and borders. Up to 3 are combined per copy.
+- **Number of copies:** each image gets 2 degraded copies; class 0 gets 6 because it has so few
+  images.
+- **Seeds:** each image has its own fixed random seed, so the augmented set is identical on every
+  run.
+
+### Retraining
+
+```bash
+python src/v7/extract_features.py     # builds features/features_v7_aug.npz (clean + degraded)
+python train.py                       # split, scale, SVM, calibration, evaluation, export
+```
+
+`train.py` prints the held-out test results and writes `models/v7/model.npz`.
+
+---
+
+## 5. Results on the held-out test split
+
+These come from running `predict.py` on the clean images of the 46 held-out tracks (1,380 images).
+The model never saw these tracks during training.
+
+| Metric | Value |
+|---|---:|
+| Accuracy | 97.68% |
+| **Weighted F1** | **97.68%** |
+| Macro F1 | 97.82% |
+
+| Class | n | Precision | Recall | F1 |
+|---|---:|---:|---:|---:|
+| 0 Speed 20 | 30 | 93.8% | 100.0% | 96.8% |
+| 1 Speed 30 | 450 | 98.2% | 94.9% | 96.5% |
+| 2 No trucks | 390 | 95.0% | 98.2% | 96.6% |
+| 3 Priority | 270 | 99.6% | 99.6% | 99.6% |
+| 4 Go straight | 240 | 99.6% | 99.6% | 99.6% |
+
+Confusion matrix (rows = true class, columns = predicted class):
+
+```
+        0    1    2    3    4
+  0    30    0    0    0    0
+  1     2  427   20    1    0
+  2     0    6  383    0    1
+  3     0    1    0  269    0
+  4     0    1    0    0  239
+```
+
+### Limitations
+
+- **Class 0 is the weak point of the data.** It has only 7 physical signs, so only 1 track
+  (30 images) could be held out for testing. Its 100% recall here is measured on a single sign.
+- **The most common error is "30" predicted as "No trucks"** (20 images). Both are red rings with a
+  white centre, and they differ only in the inner symbol.
+- **Training and prediction differ slightly.** Training uses only V_light features, while
+  prediction blends in the other two views for blurry images.
