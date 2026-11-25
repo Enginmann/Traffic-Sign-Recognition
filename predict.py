@@ -89,16 +89,13 @@ def main():
         
     infer_model = load_model()
 
-    # Section 5.5: Process files whose names end in .png (case-insensitive)
+    # Section 5.5: process ONLY files whose names end in .png; ignore everything else.
+    # An empty folder gives a CSV with just the header (never fall back to other types).
     try:
         png_files = list_pngs(input_dir)
     except Exception:
-        all_files = os.listdir(input_dir)
-        png_files = sorted([f for f in all_files if f.lower().endswith('.png')])
-        
-    if not png_files:
-        all_files = os.listdir(input_dir)
-        png_files = sorted([f for f in all_files if f.lower().endswith(('.jpg', '.jpeg', '.ppm', '.bmp'))])
+        png_files = sorted(f for f in os.listdir(input_dir)
+                           if f.endswith('.png') and os.path.isfile(os.path.join(input_dir, f)))
 
     results = []
     for fname in png_files:
