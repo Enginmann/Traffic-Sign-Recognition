@@ -13,7 +13,15 @@ scikit-learn, NumPy). There is no deep learning and no pretrained network.
 | 4 | Go straight | solid blue disc, white upward arrow |
 
 ---
+## 0. Team 
+| Name | Code |
+| :--- | :--- |
+| Emad Adham | 91240486 |
+| Omar Ahmed | 91240494 |
+| Omar Abdelaziz | 91240513 |
+| Mohamed Amir | 91240638 |
 
+---
 ## 1. Quick start
 
 ```bash
