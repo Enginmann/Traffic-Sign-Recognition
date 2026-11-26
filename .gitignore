@@ -1,0 +1,71 @@
+# ==============================================================================
+# Traffic Sign Recognition (V7) - Phase 0 submission .gitignore
+# Only the files predict.py / training need are tracked.
+# The model predict.py loads (models/v7/model.npz) is explicitly tracked.
+# ==============================================================================
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.log
+*.so
+
+# Virtual environments
+.env
+.venv
+env/
+venv/
+ENV/
+
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Training images (TA data) and derived image folders
+/0/
+/1/
+/2/
+/3/
+/4/
+*_preprocessed/
+
+# Test data: scoring only, never committed
+test_data/
+
+# Feature caches
+features/
+*.joblib
+
+# Models: ignore everything except the one model predict.py loads.
+# (models/* + re-include rules, NOT models/, or git can't re-include the file)
+models/*
+!models/v7/
+models/v7/*
+!models/v7/model.npz
+
+# Not needed for the submission: old runs, experiments, tools, notebooks, archive
+archive/
+results/
+tools/
+tests/
+docs/
+notebooks/
+*.ipynb
+.ipynb_checkpoints/
+experiments/
+HeldOutTest/
+UnListedTests/
+v8_candidate/
+Claude outputs/
+
+# Prediction outputs
+predictions*.csv
+!predictions_sample.csv
+evaluate_all.py
+Explanation.md

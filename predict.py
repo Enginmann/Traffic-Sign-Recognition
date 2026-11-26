@@ -1,101 +1,140 @@
+#!/usr/bin/env python3
 """
-predict.py  —  YOUR TEAM'S PREDICTION SCRIPT  (the ONLY file you implement)
-============================================================================
-Your team keeps a PRIVATE GitHub repo. At its root:
-    predict.py                        <-- THIS FILE (implement the CLI below)
-    Image_Processing_Grading.ipynb    <-- the grading notebook (submit as-is)
-    req.txt                           <-- (optional) extra pip packages
-    ... any other .py / model files your script needs
+Traffic Sign Recognition - Autograder Prediction Entrypoint (V7 Multi-View Engine)
+Complies strictly with Course Project Submission Contract (Section 5)
 
-You submit ONLY the notebook: fill the TEAM cell with your team number, member
-names + IDs, the repo URL and a read-only GitHub PAT (fine-grained, scope
-Contents: Read on that repo). The grader clones your repo with the PAT and runs:
-
-    python predict.py --input-dir <test images folder> --output-csv predictions.csv
-
-predictions.csv MUST have exactly two columns:
-
-    file_name,class
-
-  - file_name : the image file name exactly as it appears in --input-dir
-  - class     : your predicted class label (a string)
-
-The grader never gives you the labels. It compares your predictions against
-the ground truth and computes the team's Accuracy + F1.
+Command:
+    python predict.py --input-dir [path to test images] --output-csv predictions.csv
 """
 
-import argparse
-import pathlib
+import os
 import sys
-import tempfile
-import zipfile
-
-import cv2
-import joblib
+import argparse
+import re
 import numpy as np
 
-SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(SCRIPT_DIR))
+curr_dir = os.path.dirname(os.path.abspath(__file__))
+if curr_dir not in sys.path:
+    sys.path.insert(0, curr_dir)
 
-import _model  # class used by the dev/test mock model; replace with your own imports
+from src.v7.robust_io import safe_threads, list_pngs, load_bgr_uint8, write_csv
+from src.v7.infer import load_model, predict_class, DEFAULT_CLASS
+from src.v7.eval_harness import full_report, format_report
 
+safe_threads()
 
-def preprocess_image(img):
-    # ------------------------------------------------------------------ #
-    #  <<< REPLACE THIS PLACEHOLDER WITH YOUR TEAM'S PREPROCESSING >>>   #
-    #  Must return the feature vector your model.predict() expects.      #
-    # ------------------------------------------------------------------ #
-    resized = cv2.resize(img, (32, 32))          # 32 x 32 x 3
-    normalized = resized.astype(np.float32) / 255.0
-    return normalized.flatten()
+def extract_gt_class(filename):
+    """
+    Extract ground-truth class from filename if available.
+    Supports naming patterns:
+      '1000_class0_clean.png'       -> 0
+      '2020_c2_deep_night.png'      -> 2
+      'class0_00000_00000_00000.png'-> 0
+      'class0_deg0_00000_...'       -> 0
+      'c0_camera_far_0000.png'      -> 0
+    """
+    m = re.match(r'class(\d+)', filename)
+    if m:
+        return int(m.group(1))
+    m = re.match(r'^c(\d+)_', filename)
+    if m:
+        return int(m.group(1))
+    m = re.search(r'_class(\d+)', filename)
+    if m:
+        return int(m.group(1))
+    m = re.search(r'_c(\d+)_', filename)
+    if m:
+        return int(m.group(1))
+    return None
 
+def parse_args():
+    parser = argparse.ArgumentParser(description="Classify Traffic Sign Images (V7 Multi-View Pipeline)")
+    parser.add_argument("--input-dir", required=True, help="Directory containing test images")
+    parser.add_argument("--output-csv", required=True, help="Path to output predictions.csv")
+    return parser.parse_args()
 
-def load_model():
-    """Dev/test example: loads the model file inside model.zip (repo root).
-    Replace with however YOUR script loads your trained model."""
-    zipped = SCRIPT_DIR / "model.zip"
-    assert zipped.is_file(), "model.zip not found in the repo root"
-    with tempfile.TemporaryDirectory() as tmp:
-        with zipfile.ZipFile(zipped) as zf:
-            zf.extractall(tmp)
-        root = pathlib.Path(tmp)
-        cands = [p for p in root.rglob("*")
-                 if p.is_file() and p.suffix in (".joblib", ".pkl", ".pickle")
-                 and "__MACOSX" not in p.parts]
-        assert cands, "no model file (.joblib/.pkl/.pickle) inside model.zip"
-        cands.sort(key=lambda p: (len(p.parts), p.name))
-        return joblib.load(str(cands[0]))
+def resolve_directory(raw_path):
+    """
+    Directory resolver complying with Course Task B7:
+    The directory-resolver may act ONLY if the given path does not exist.
+    """
+    if os.path.isdir(raw_path):
+        return raw_path
 
+    alt_slash = raw_path.replace("\\", "/")
+    if os.path.isdir(alt_slash):
+        return alt_slash
+
+    for root_candidate in [os.getcwd(), curr_dir]:
+        try:
+            for d in os.listdir(root_candidate):
+                d_full = os.path.join(root_candidate, d)
+                if os.path.isdir(d_full) and raw_path.startswith(d):
+                    sub = raw_path[len(d):].lstrip("/\\")
+                    cand = os.path.join(d_full, sub)
+                    if os.path.isdir(cand):
+                        return cand
+        except Exception:
+            pass
+
+    return None
 
 def main():
-    ap = argparse.ArgumentParser(description="predict images -> predictions.csv")
-    ap.add_argument("--input-dir", required=True,
-                    help="folder with the test images to classify")
-    ap.add_argument("--output-csv", required=True,
-                    help="path of the predictions.csv you write (file_name,class)")
-    args = ap.parse_args()
+    args = parse_args()
+    
+    input_dir = resolve_directory(args.input_dir)
+    if input_dir is None:
+        print(f"Error: Input directory does not exist: {args.input_dir}", file=sys.stderr)
+        sys.exit(1)
+        
+    infer_model = load_model()
 
-    in_dir = pathlib.Path(args.input_dir)
-    assert in_dir.is_dir(), f"input dir not found: {in_dir}"
+    # Section 5.5: process ONLY files whose names end in .png; ignore everything else.
+    # An empty folder gives a CSV with just the header (never fall back to other types).
+    try:
+        png_files = list_pngs(input_dir)
+    except Exception:
+        png_files = sorted(f for f in os.listdir(input_dir)
+                           if f.endswith('.png') and os.path.isfile(os.path.join(input_dir, f)))
 
-    model = load_model()
+    results = []
+    for fname in png_files:
+        img_path = os.path.join(input_dir, fname)
+        img = load_bgr_uint8(img_path)
+        
+        if img is None:
+            results.append((fname, DEFAULT_CLASS))
+            continue
+            
+        try:
+            pred_class = predict_class(infer_model, img)
+            results.append((fname, int(pred_class)))
+        except Exception:
+            results.append((fname, DEFAULT_CLASS))
 
-    exts = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp")
-    files = sorted(p for p in in_dir.iterdir()
-                   if p.is_file() and p.suffix.lower() in exts)
+    # Section 5.6: Header must strictly be 'file_name,class'
+    write_csv(args.output_csv, results)
+    print(f"Predictions saved successfully to {args.output_csv} ({len(results)} rows)")
 
-    with open(args.output_csv, "w", newline="", encoding="utf-8") as f:
-        f.write("file_name,class\n")
-        for p in files:
-            data = np.fromfile(str(p), dtype=np.uint8)
-            img = cv2.imdecode(data, cv2.IMREAD_COLOR)
-            assert img is not None, f"could not read image: {p}"
-            feat = np.asarray(preprocess_image(img)).reshape(1, -1)
-            lbl = str(model.predict(feat)[0])
-            f.write(f"{p.name},{lbl}\n")
+    # Ground-truth evaluation if labels are found in filenames
+    y_true, y_pred = [], []
+    for fname, pred in results:
+        gt = extract_gt_class(fname)
+        if gt is not None:
+            y_true.append(gt)
+            y_pred.append(pred)
 
-    print(f"predict.py wrote predictions for {len(files)} images -> {args.output_csv}")
+    if len(y_true) > 0:
+        y_true = np.array(y_true)
+        y_pred = np.array(y_pred)
+        rep = full_report(y_true, y_pred)
+        print("\n" + "=" * 60)
+        print("                 EVALUATION METRICS")
+        print("=" * 60)
+        print(format_report(rep))
+        print("=" * 60)
+    else:
+        print("(Note: No ground-truth labels found in file names to compute metrics)")
 
-
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()
