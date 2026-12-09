@@ -52,6 +52,13 @@ def _line_psf(length, angle_deg, size):
     return k / max(k.sum(), 1e-6)
 
 
+def _gaussian_psf(sigma=1.4, size=11):
+    ax = np.arange(-(size // 2), size // 2 + 1, dtype=np.float32)
+    xx, yy = np.meshgrid(ax, ax)
+    k = np.exp(-(xx ** 2 + yy ** 2) / (2.0 * sigma ** 2))
+    return (k / max(k.sum(), 1e-6)).astype(np.float32)
+
+
 def wiener_deblur(gray, psf, K=0.02):
     """K = noise-to-signal power; raise (0.05-0.1) when estimate_noise_sigma is high."""
     g = gray.astype(np.float32) / 255.0

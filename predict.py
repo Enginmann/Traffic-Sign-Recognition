@@ -33,16 +33,16 @@ def extract_gt_class(filename):
       'class0_deg0_00000_...'       -> 0
       'c0_camera_far_0000.png'      -> 0
     """
-    m = re.match(r'class(\d+)', filename)
+    m = re.match(r'class(\d+)', filename, re.IGNORECASE)
     if m:
         return int(m.group(1))
-    m = re.match(r'^c(\d+)_', filename)
+    m = re.match(r'^c(\d+)_', filename, re.IGNORECASE)
     if m:
         return int(m.group(1))
-    m = re.search(r'_class(\d+)', filename)
+    m = re.search(r'_class(\d+)', filename, re.IGNORECASE)
     if m:
         return int(m.group(1))
-    m = re.search(r'_c(\d+)_', filename)
+    m = re.search(r'_c(\d+)_', filename, re.IGNORECASE)
     if m:
         return int(m.group(1))
     return None
