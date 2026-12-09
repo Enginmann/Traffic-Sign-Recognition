@@ -101,7 +101,7 @@ def export_multiview_bundle(
         d[p + "ph_comp"] = ph.components_.astype(np.float32)
         d[p + "pg_mean"] = pg.mean_.astype(np.float64)
         d[p + "pg_comp"] = pg.components_.astype(np.float32)
-        d[p + "sv"] = svc.support_vectors_.astype(np.float32)
+        d[p + "sv"] = svc.support_vectors_.astype(np.float16)
         d[p + "dual"] = svc.dual_coef_.astype(np.float64)
         d[p + "intercept"] = svc.intercept_.astype(np.float64)
         d[p + "n_support"] = svc.n_support_.astype(np.int64)
@@ -125,18 +125,24 @@ def export_multiview_bundle(
         d["b01_grid_idx"] = np.asarray(bm["grid_idx"], dtype=np.int64)
         d["b01_comp_idx"] = np.asarray(bm["comp_idx"], dtype=np.int64)
         d["b01_bw"] = np.asarray(bm["block_weights"], dtype=np.float64)
-        d["b01_mean"] = bm["scaler"].mean_.astype(np.float64)
-        d["b01_scale"] = np.where(bm["scaler"].scale_ > 0.0, bm["scaler"].scale_, 1.0).astype(np.float64)
-        d["b01_ph_mean"] = bm["pca_hog"].mean_.astype(np.float64)
-        d["b01_ph_comp"] = bm["pca_hog"].components_.astype(np.float32)
-        d["b01_pg_mean"] = bm["pca_grid"].mean_.astype(np.float64)
-        d["b01_pg_comp"] = bm["pca_grid"].components_.astype(np.float32)
-        d["b01_sv"] = bm["svc"].support_vectors_.astype(np.float32)
-        d["b01_dual"] = bm["svc"].dual_coef_[0].astype(np.float64)
-        d["b01_intercept"] = np.float64(bm["svc"].intercept_[0])
-        d["b01_gamma"] = np.float64(bm["svc"]._gamma)
-        d["b01_cal_coef"] = np.float64(bm["calibrator"].coef_[0, 0])
-        d["b01_cal_b"] = np.float64(bm["calibrator"].intercept_[0])
+        b_views = bm["views"] if "views" in bm else [bm]
+        b_vw = bm["view_weights"] if "view_weights" in bm else np.ones(len(b_views), dtype=np.float64) / len(b_views)
+        d["b01_n_views"] = np.array([len(b_views)], dtype=np.int64)
+        d["b01_view_weights"] = np.asarray(b_vw, dtype=np.float64)
+        for bi, bvm in enumerate(b_views):
+            bp = f"b01_v{bi}_"
+            d[bp + "mean"] = bvm["scaler"].mean_.astype(np.float64)
+            d[bp + "scale"] = np.where(bvm["scaler"].scale_ > 0.0, bvm["scaler"].scale_, 1.0).astype(np.float64)
+            d[bp + "ph_mean"] = bvm["pca_hog"].mean_.astype(np.float64)
+            d[bp + "ph_comp"] = bvm["pca_hog"].components_.astype(np.float32)
+            d[bp + "pg_mean"] = bvm["pca_grid"].mean_.astype(np.float64)
+            d[bp + "pg_comp"] = bvm["pca_grid"].components_.astype(np.float32)
+            d[bp + "sv"] = bvm["svc"].support_vectors_.astype(np.float16)
+            d[bp + "dual"] = bvm["svc"].dual_coef_[0].astype(np.float64)
+            d[bp + "intercept"] = np.float64(bvm["svc"].intercept_[0])
+            d[bp + "gamma"] = np.float64(bvm["svc"]._gamma)
+            d[bp + "cal_coef"] = np.float64(bvm["calibrator"].coef_[0, 0])
+            d[bp + "cal_b"] = np.float64(bvm["calibrator"].intercept_[0])
 
     np.savez_compressed(path, **d)
 
@@ -262,27 +268,37 @@ class MultiViewBundle:
 
         self.has_bin01 = ("has_bin01" in self.z) and (int(self.z["has_bin01"][0]) == 1)
         if self.has_bin01:
-            b_sv = self.z["b01_sv"].astype(np.float64)
-            self.b01 = {
+            self.b01_meta = {
                 "alpha": float(self.z["b01_alpha"][0]),
                 "hog_idx": self.z["b01_hog_idx"],
                 "grid_idx": self.z["b01_grid_idx"],
                 "comp_idx": self.z["b01_comp_idx"],
                 "bw": self.z["b01_bw"],
-                "mean": self.z["b01_mean"],
-                "scale": self.z["b01_scale"],
-                "ph_mean": self.z["b01_ph_mean"],
-                "ph_comp_T": self.z["b01_ph_comp"].astype(np.float64).T,
-                "pg_mean": self.z["b01_pg_mean"],
-                "pg_comp_T": self.z["b01_pg_comp"].astype(np.float64).T,
-                "sv_T": b_sv.T,
-                "sv_sq": (b_sv ** 2).sum(1),
-                "dual": self.z["b01_dual"],
-                "intercept": float(self.z["b01_intercept"]),
-                "gamma": float(self.z["b01_gamma"]),
-                "cal_coef": float(self.z["b01_cal_coef"]),
-                "cal_b": float(self.z["b01_cal_b"]),
             }
+            n_b01 = int(self.z["b01_n_views"][0]) if "b01_n_views" in self.z else 1
+            self.b01_view_weights = (
+                self.z["b01_view_weights"] if "b01_view_weights" in self.z
+                else np.ones(n_b01, dtype=np.float64) / n_b01
+            )
+            self.b01_views = []
+            for bi in range(n_b01):
+                bp = f"b01_v{bi}_" if f"b01_v{bi}_sv" in self.z else "b01_"
+                b_sv = self.z[bp + "sv"].astype(np.float64)
+                self.b01_views.append({
+                    "mean": self.z[bp + "mean"],
+                    "scale": self.z[bp + "scale"],
+                    "ph_mean": self.z[bp + "ph_mean"],
+                    "ph_comp_T": self.z[bp + "ph_comp"].astype(np.float64).T,
+                    "pg_mean": self.z[bp + "pg_mean"],
+                    "pg_comp_T": self.z[bp + "pg_comp"].astype(np.float64).T,
+                    "sv_T": b_sv.T,
+                    "sv_sq": (b_sv ** 2).sum(1),
+                    "dual": self.z[bp + "dual"],
+                    "intercept": float(self.z[bp + "intercept"]),
+                    "gamma": float(self.z[bp + "gamma"]),
+                    "cal_coef": float(self.z[bp + "cal_coef"]),
+                    "cal_b": float(self.z[bp + "cal_b"]),
+                })
 
     def _transform_view(self, v, X):
         Xs = ((np.atleast_2d(X).astype(np.float64) - v["mean"]) / v["scale"]) * self.group_w
@@ -338,28 +354,39 @@ class MultiViewBundle:
         e = np.exp(out)
         return e / e.sum(1, keepdims=True)
 
-    def _predict_bin01_proba(self, X0: np.ndarray) -> np.ndarray:
-        b = self.b01
-        Xs = ((np.atleast_2d(X0).astype(np.float64) - b["mean"]) / b["scale"]) * self.group_w
-        wh, wg, wc = b["bw"]
-        Ah = _l2_normalize((_l2_normalize(Xs[:, b["hog_idx"]]) - b["ph_mean"]) @ b["ph_comp_T"]) * wh
-        Ag = _l2_normalize((_l2_normalize(Xs[:, b["grid_idx"]]) - b["pg_mean"]) @ b["pg_comp_T"]) * wg
-        Ac = _l2_normalize(Xs[:, b["comp_idx"]]) * wc
+    def _predict_bin01_view_proba(self, bv, X: np.ndarray) -> np.ndarray:
+        m = self.b01_meta
+        Xs = ((np.atleast_2d(X).astype(np.float64) - bv["mean"]) / bv["scale"]) * self.group_w
+        wh, wg, wc = m["bw"]
+        Ah = _l2_normalize((_l2_normalize(Xs[:, m["hog_idx"]]) - bv["ph_mean"]) @ bv["ph_comp_T"]) * wh
+        Ag = _l2_normalize((_l2_normalize(Xs[:, m["grid_idx"]]) - bv["pg_mean"]) @ bv["pg_comp_T"]) * wg
+        Ac = _l2_normalize(Xs[:, m["comp_idx"]]) * wc
         Xt = _l2_normalize(np.hstack([Ah, Ag, Ac]))
-        d2 = (Xt ** 2).sum(1)[:, None] + b["sv_sq"][None, :] - 2.0 * (Xt @ b["sv_T"])
-        K = np.exp(-b["gamma"] * np.maximum(d2, 0.0))
-        dec = K @ b["dual"] + b["intercept"]
-        logit = np.clip(dec * b["cal_coef"] + b["cal_b"], -50.0, 50.0)
+        d2 = (Xt ** 2).sum(1)[:, None] + bv["sv_sq"][None, :] - 2.0 * (Xt @ bv["sv_T"])
+        K = np.exp(-bv["gamma"] * np.maximum(d2, 0.0))
+        dec = K @ bv["dual"] + bv["intercept"]
+        logit = np.clip(dec * bv["cal_coef"] + bv["cal_b"], -50.0, 50.0)
         p1 = 1.0 / (1.0 + np.exp(-logit))
         return np.column_stack([1.0 - p1, p1])
 
-    def _apply_bin01_refinement(self, P5: np.ndarray, X0: np.ndarray) -> np.ndarray:
+    def _predict_bin01_proba(self, X_or_views, view_idx=None) -> np.ndarray:
+        if isinstance(X_or_views, (list, tuple)):
+            n = len(np.atleast_2d(X_or_views[0]))
+            p_bin = np.zeros((n, 2), dtype=np.float64)
+            for bi, bv in enumerate(self.b01_views):
+                xv = X_or_views[min(bi, len(X_or_views) - 1)]
+                p_bin += self.b01_view_weights[bi] * self._predict_bin01_view_proba(bv, xv)
+            return p_bin / p_bin.sum(1, keepdims=True)
+        bi = 0 if view_idx is None else min(view_idx, len(self.b01_views) - 1)
+        return self._predict_bin01_view_proba(self.b01_views[bi], X_or_views)
+
+    def _apply_bin01_refinement(self, P5: np.ndarray, X_or_views, view_idx=None) -> np.ndarray:
         if not self.has_bin01:
             return P5
         out = P5.copy()
-        p_bin = self._predict_bin01_proba(X0)
+        p_bin = self._predict_bin01_proba(X_or_views, view_idx=view_idx)
         s01 = out[:, 0] + out[:, 1]
-        w = self.b01["alpha"] * np.clip((s01 - 0.70) / 0.30, 0.0, 1.0)
+        w = self.b01_meta["alpha"] * np.clip((s01 - 0.70) / 0.30, 0.0, 1.0)
         out[:, 0] = (1.0 - w) * out[:, 0] + w * (s01 * p_bin[:, 0])
         out[:, 1] = (1.0 - w) * out[:, 1] + w * (s01 * p_bin[:, 1])
         return out
@@ -371,8 +398,8 @@ class MultiViewBundle:
             p_out = (1.0 - self.hgb_blend) * p_svm + self.hgb_blend * p_hgb
         else:
             p_out = p_svm
-        if view_idx == 0 and self.has_bin01:
-            p_out = self._apply_bin01_refinement(p_out, X)
+        if self.has_bin01 and (view_idx == 0 or len(self.b01_views) > 1):
+            p_out = self._apply_bin01_refinement(p_out, X, view_idx=view_idx)
         return p_out
 
     def predict_proba(self, X_per_view) -> np.ndarray:
@@ -389,7 +416,7 @@ class MultiViewBundle:
                 p_tot = (1.0 - self.hgb_blend) * p_svm + self.hgb_blend * p_hgb
             else:
                 p_tot = p_svm
-            p_tot = self._apply_bin01_refinement(p_tot, X_per_view[0])
+            p_tot = self._apply_bin01_refinement(p_tot, X_per_view)
             return p_tot / p_tot.sum(1, keepdims=True)
         return self.predict_view_proba(0, X_per_view)
 

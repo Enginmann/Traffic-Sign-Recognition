@@ -41,13 +41,15 @@ CAL_CLASS_WEIGHTS = {0: 1.40, 1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0}
 # Diverse boosted-tree ensemble settings (on V_light and V_flat)
 HGB_VIEWS = [0, 1]
 HGB_WEIGHTS = np.array([0.55, 0.45], dtype=np.float64)
-HGB_BLEND = 0.16
+HGB_BLEND = 0.12
 HGB_PCA_HOG_DIM = 80
 HGB_PCA_GRID_DIM = 40
 HGB_CLASS_WEIGHTS = {0: 2.0, 1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0}
 
-# Binary "20 vs 30" (Class 0 vs Class 1) Inner-Digit Specialist
-BIN01_ALPHA = 0.50
+# Binary "20 vs 30" (Class 0 vs Class 1) 3-View Inner-Digit Specialist
+BIN01_ALPHA = 0.90
+BIN01_VIEW_WEIGHTS = np.array([0.25, 0.50, 0.25], dtype=np.float64)
+BIN01_CAL_CW = {0: 1.55, 1: 1.0}
 BIN01_BLOCK_WEIGHTS = np.array([1.15, 0.90, 1.00], dtype=np.float64)
 BIN01_PCA_HOG_DIM = 150
 BIN01_PCA_GRID_DIM = 48
@@ -242,32 +244,28 @@ def _train_hgb_view(view_idx, scaler, X_tr, y_tr, train_groups, X_te, gw_vec, se
     }, oof_proba, te_proba
 
 
-def _train_bin01_specialist(X1_tr, y_tr, train_groups, X1_te, gw_vec, seed=42):
-    print("\n--- Training Binary '20 vs 30' Inner-Digit Specialist (V_light) ---", flush=True)
+def _train_bin01_single_view(v_idx, Xv_tr, y_tr, folds_data, Xv_te, gw_vec, hog_i, grid_i, comp_i, seed=42):
+    vname = VIEW_NAMES[v_idx]
     t0 = time.time()
-    hog_i, grid_i, comp_i = _get_bin01_indices()
     m01_tr = np.isin(y_tr, [0, 1])
 
     scaler, ph, pg, Z_tr01, Z_te = _fit_transform_split_pca(
-        X1_tr[m01_tr], gw_vec, hog_i, grid_i, comp_i,
+        Xv_tr[m01_tr], gw_vec, hog_i, grid_i, comp_i,
         BIN01_PCA_HOG_DIM, BIN01_PCA_GRID_DIM, BIN01_BLOCK_WEIGHTS,
-        X1_te, seed=seed
+        Xv_te, seed=seed
     )
     svc = SVC(C=12.0, kernel='rbf', gamma='scale', class_weight={0: 1.5, 1: 1.0}, cache_size=400, random_state=seed)
     svc.fit(Z_tr01, y_tr[m01_tr])
-    print(f"  [Bin01] Main SVM fit in {time.time() - t0:.1f}s (SVs={len(svc.support_)}/{m01_tr.sum()}, dim={Z_tr01.shape[1]})", flush=True)
 
-    sgkf = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=seed)
-    folds_data = list(sgkf.split(X1_tr, y_tr, train_groups))
     oof_dec = np.zeros(len(y_tr), dtype=np.float64)
 
     def run_fold(pair):
         f_num, (f_tr, f_val) = pair
         ftr01 = f_tr[np.isin(y_tr[f_tr], [0, 1])]
         _, _, _, Zf_tr, Zf_val = _fit_transform_split_pca(
-            X1_tr[ftr01], gw_vec, hog_i, grid_i, comp_i,
+            Xv_tr[ftr01], gw_vec, hog_i, grid_i, comp_i,
             BIN01_PCA_HOG_DIM, BIN01_PCA_GRID_DIM, BIN01_BLOCK_WEIGHTS,
-            X1_tr[f_val], seed=seed
+            Xv_tr[f_val], seed=seed
         )
         m = SVC(C=12.0, kernel='rbf', gamma='scale', class_weight={0: 1.5, 1: 1.0}, cache_size=400, random_state=seed)
         m.fit(Zf_tr, y_tr[ftr01])
@@ -277,30 +275,65 @@ def _train_bin01_specialist(X1_tr, y_tr, train_groups, X1_te, gw_vec, seed=42):
         for f_num, f_val, dec in pool.map(run_fold, [(i + 1, f) for i, f in enumerate(folds_data)]):
             oof_dec[f_val] = dec
 
-    calibrator = LogisticRegression(class_weight={0: 1.2, 1: 1.0}, max_iter=500, random_state=seed)
+    calibrator = LogisticRegression(class_weight=BIN01_CAL_CW, max_iter=500, random_state=seed)
     calibrator.fit(oof_dec[m01_tr, None], y_tr[m01_tr])
 
     oof_p01 = np.zeros((len(y_tr), 2), dtype=np.float64)
     for f_tr, f_val in folds_data:
         ftr01 = f_tr[np.isin(y_tr[f_tr], [0, 1])]
-        cf = LogisticRegression(class_weight={0: 1.2, 1: 1.0}, max_iter=500, random_state=seed)
+        cf = LogisticRegression(class_weight=BIN01_CAL_CW, max_iter=500, random_state=seed)
         cf.fit(oof_dec[ftr01, None], y_tr[ftr01])
         oof_p01[f_val] = cf.predict_proba(oof_dec[f_val, None])
 
     te_p01 = calibrator.predict_proba(svc.decision_function(Z_te)[:, None])
-    print(f"  [Bin01] True 0/1 OOF Acc={accuracy_score(y_tr[m01_tr], oof_p01[m01_tr].argmax(1))*100:.2f}% | C0 F1={f1_score(y_tr[m01_tr], oof_p01[m01_tr].argmax(1), pos_label=0)*100:.2f}%", flush=True)
-
+    print(
+        f"  [Bin01 {vname:7s}] {time.time() - t0:.1f}s (SVs={len(svc.support_)}/{m01_tr.sum()}) | "
+        f"0/1 OOF Acc={accuracy_score(y_tr[m01_tr], oof_p01[m01_tr].argmax(1))*100:.2f}% | "
+        f"C0 F1={f1_score(y_tr[m01_tr], oof_p01[m01_tr].argmax(1), pos_label=0)*100:.2f}%",
+        flush=True
+    )
     return {
-        "alpha": BIN01_ALPHA,
-        "hog_idx": hog_i,
-        "grid_idx": grid_i,
-        "comp_idx": comp_i,
-        "block_weights": BIN01_BLOCK_WEIGHTS,
         "scaler": scaler,
         "pca_hog": ph,
         "pca_grid": pg,
         "svc": svc,
         "calibrator": calibrator,
+    }, oof_p01, te_p01
+
+
+def _train_bin01_specialist(X_views_tr, y_tr, train_groups, X_views_te, gw_vec, seed=42):
+    print("\n--- Training 3-View Binary '20 vs 30' Inner-Digit Specialist (V_light + V_flat + V_gated) ---", flush=True)
+    hog_i, grid_i, comp_i = _get_bin01_indices()
+    m01_tr = np.isin(y_tr, [0, 1])
+    sgkf = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=seed)
+    folds_data = list(sgkf.split(X_views_tr[0], y_tr, train_groups))
+
+    views_out, oof_list, te_list = [], [], []
+    for v_idx in range(len(X_views_tr)):
+        bvm, vp_oof, vp_te = _train_bin01_single_view(
+            v_idx, X_views_tr[v_idx], y_tr, folds_data, X_views_te[v_idx],
+            gw_vec, hog_i, grid_i, comp_i, seed=seed
+        )
+        views_out.append(bvm)
+        oof_list.append(vp_oof)
+        te_list.append(vp_te)
+
+    oof_p01 = sum(w * p for w, p in zip(BIN01_VIEW_WEIGHTS, oof_list))
+    te_p01 = sum(w * p for w, p in zip(BIN01_VIEW_WEIGHTS, te_list))
+    print(
+        f"  [Bin01 3-VIEW ] 0/1 OOF Acc={accuracy_score(y_tr[m01_tr], oof_p01[m01_tr].argmax(1))*100:.2f}% | "
+        f"C0 F1={f1_score(y_tr[m01_tr], oof_p01[m01_tr].argmax(1), pos_label=0)*100:.2f}%",
+        flush=True
+    )
+
+    return {
+        "alpha": BIN01_ALPHA,
+        "view_weights": BIN01_VIEW_WEIGHTS,
+        "hog_idx": hog_i,
+        "grid_idx": grid_i,
+        "comp_idx": comp_i,
+        "block_weights": BIN01_BLOCK_WEIGHTS,
+        "views": views_out,
     }, oof_p01, te_p01
 
 
@@ -377,7 +410,10 @@ def train_v7_pipeline(features_path=None, test_ratio=0.20, seed=42):
         te_hgb_ps.append(te_hp)
         print(f"  >> HGB {VIEW_NAMES[v_idx]:7s} | CV All={accuracy_score(y_train, oof_hp.argmax(1))*100:.2f}% | Held-Out All={accuracy_score(y_test, te_hp.argmax(1))*100:.2f}%", flush=True)
 
-    bin01_model, oof_p01, te_p01 = _train_bin01_specialist(X1[train_idx], y_train, train_groups, X1[test_idx], gw_vec, seed=seed)
+    bin01_model, oof_p01, te_p01 = _train_bin01_specialist(
+        [Xv[train_idx] for Xv in X_views], y_train, train_groups,
+        [Xv[test_idx] for Xv in X_views], gw_vec, seed=seed
+    )
 
     # Combined Hybrid + Bin01 OOF CV
     oof_svm_blend = sum(w * p for w, p in zip(VIEW_WEIGHTS, oof_svm_ps))
