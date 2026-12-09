@@ -3,17 +3,18 @@
 Given a cropped image of a German traffic sign, this system predicts one of **5 classes**.
 It uses **only classical image processing and classical machine learning** (OpenCV, scikit-image, scikit-learn, NumPy) — **zero deep learning and zero pretrained neural networks**.
 
-| Class | Sign | What it looks like |
-|:---:|---|---|
-| 0 | Speed limit 20 | Red ring, white inside, `"20"` |
-| 1 | Speed limit 30 | Red ring, white inside, `"30"` |
-| 2 | No heavy trucks | Red ring, white inside, red truck + black car |
-| 3 | Priority at next intersection | Red-bordered triangle, black cross |
-| 4 | Go straight | Solid blue circle, white upward arrow |
+| Class | Sign | What it looks like | Why it can be tricky |
+|:---:|---|---|---|
+| 0 | Speed limit 20 | Red ring, white inside, `"20"` | Rare in training (`7` tracks) and visually very close to `"30"` when blurry or small |
+| 1 | Speed limit 30 | Red ring, white inside, `"30"` | Easily confused with `"20"` (`"2"` vs `"3"`) under blur, shadow, or noise |
+| 2 | No heavy trucks | Red ring, white inside, red truck + black car | Same red ring as `0`/`1`, separated mainly by the red truck in the middle |
+| 3 | Priority at next intersection | Red-bordered triangle, black cross | Distinct triangle outer shape + central cross |
+| 4 | Go straight | Solid blue circle, white upward arrow | Distinct blue background + bright vertical white arrow |
 
 ---
 
 ## 0. Team
+
 | Name | Code |
 | :--- | :--- |
 | Emad Adham | 91240486 |
@@ -30,9 +31,9 @@ pip install -r requirements.txt          # Python 3.13, CPU only
 python predict.py --input-dir <folder_with_png_images> --output-csv predictions.csv
 ```
 
-- Reads **only** `.png` files in `--input-dir` (ignores everything else).
+- Reads **only** `.png` files in `--input-dir` (ignores hidden OS files or other formats).
 - Writes `predictions.csv` with header `file_name,class` and one integer class (`0–4`) per `.png` file.
-- Loads the pre-trained pickle-free NumPy bundle from `models/v7/model.npz` (62.61 MB / 59.71 MiB, float16-compressed support vectors with 100.00% Sklearn equivalence). Never trains or accesses the network at inference time, and produces byte-for-byte identical outputs across repeated runs.
+- Loads the pre-trained, pickle-free NumPy bundle from `models/v7/model.npz` (**62.61 MB / 59.71 MiB**, `float16`-compressed support vectors with **100.00%** scikit-learn equivalence). Never trains or uses the network at inference time, and produces **byte-for-byte identical** outputs across repeated runs.
 
 ---
 
@@ -42,88 +43,130 @@ python predict.py --input-dir <folder_with_png_images> --output-csv predictions.
 predict.py                 # Grading entry point (inference only, strict CSV contract)
 train.py                   # Retrains the hybrid + specialist ensemble & exports models/v7/model.npz
 requirements.txt           # Exact pinned Python 3.13 CPU dependencies
-models/v7/model.npz        # Pure-NumPy bundle: 3 RBF-SVMs + 2 HistGBs + Binary 20/30 Specialist
+models/v7/model.npz        # Pure-NumPy bundle: 3 RBF-SVMs + 2 HistGBs + 3-View Binary 20/30 Specialist
 pre/pipeline.py            # Core classical image restoration helpers
-src/dataset.py             # Track-aware train/test split (prevents frame leakage)
+src/dataset.py             # Track-aware train/test split (prevents video-frame leakage)
 src/v7/
     preprocessing_v7.py    # 3 complementary 48x48 views + gated chroma tight-crop
     v7_modules.py          # Noise estimator, line/isotropic Wiener deblur, ellipse rectify, LPQ
     features_v7.py         # 3,404-D classical feature extractor + Split-PCA index groups
     degradations.py        # Synthetic camera defects for training augmentation only
     extract_features.py    # Extracts 3-view clean + stratified degraded features from 0..4
-    train_v7.py            # Group scaling, Split-PCA, 3 RBF-SVMs, 2 HistGBs, Binary 0/1 Specialist
+    train_v7.py            # Group scaling, Split-PCA, 3 RBF-SVMs, 2 HistGBs, 3-View Binary 0/1 Specialist
     eval_harness.py        # Weighted/Macro F1, track-clustered bootstrap CIs, reporting
-    svm_export.py          # Exports & runs SVMs + HistGB trees + Binary Specialist in NumPy only
+    svm_export.py          # Exports & runs SVMs + HistGB trees + 3-View Bin01 Specialist in NumPy only
     infer.py               # Hybrid fusion + gated 3-view tight-crop + confidence-gated TTA
     robust_io.py           # Safe image loading (grayscale / RGBA / 16-bit / unicode) + CSV writer
 ```
 
 ---
 
-## 3. How the Pipeline Works (Simple Step-by-Step)
+## 3. Plain-English Glossary (Key Terms Used in This Project)
 
-Think of the pipeline as **three specialist eyes** cleaning each sign in different ways, extracting rich classical features, combining two complementary classical ML families (**kernel RBF-SVMs** + **gradient-boosted decision trees**), and refining close `"20"` vs. `"30"` calls with a **dedicated inner-digit specialist**:
+If you are reading this before a discussion or oral defense, here is what every technical phrase means in simple terms:
+
+- **Physical Sign Track (Track-Aware Split):** Dataset images come from short video clips (~30 nearly identical frames per real street sign). A *track-aware split* keeps all frames of one physical sign in **either** training **or** testing, never both — preventing the model from "memorizing" near-duplicate frames.
+- **MAD Noise Floor (`estimate_noise_sigma`):** A fast math check that measures random pixel grain/speckles across the image while ignoring real edges (like digits and borders), using the *Median Absolute Deviation* (MAD) of a high-pass filter.
+- **Noise-Gated Filtering:** A safety switch ("gate") controlled by the MAD noise score. Clean, sharp images skip heavy smoothing so thin 1-pixel edges stay crisp; noisy images turn smoothing on so speckles don't look like fake edges.
+- **White Balance (`Damped Gray-World`):** Fixes color tints (for example, yellow streetlights or blue shade). We *damp* it to `40%` strength so strong real sign colors (like the all-blue Class 4 sign) are not accidentally washed out to gray.
+- **CLAHE (Contrast Limited Adaptive Histogram Equalization):** Locally boosts faint contrast inside small tiles (`6×6` grid) without blowing up noise, making dark or hazy digits easier to see.
+- **Two-Scale Log-Retinex (`V_flat`):** Separates slow lighting changes (shadows, spotlights, glare) from the true painted surface using logarithms and two Gaussian blur scales (`σ=5` and `σ=14`), leaving a flat, shadow-free sign.
+- **Wiener Deconvolution (`Deblurring`):** A frequency-domain (FFT) inverse filter that sharpens motion-blurred or out-of-focus images along an estimated blur kernel while keeping noise amplification under control (`K=0.03` or `0.05`).
+- **Ellipse Rectification (`ellipse_rectify`):** Detects when a circular sign looks squashed into an oval (from viewing it at a sharp side angle) and warps it back toward a circle — *only* if the colored rim fits an ellipse reliably (`IoU ≥ 0.80`, `eccentricity ≥ 1.30`).
+- **LAB Color Space (`L*, a*, b*`):** Splits color into lightness (`L*`), red-vs-green (`a*`), and yellow-vs-blue (`b*`), making red rings/trucks (`a*`) and blue discs (`b*`) much easier to measure separately from brightness.
+- **HOG (Histogram of Oriented Gradients):** Counts edge directions (horizontal, vertical, diagonal) inside small spatial cells so the model captures shapes like `"2"`, `"3"`, triangles, and arrows.
+- **LPQ (Local Phase Quantization):** A texture descriptor built from local frequency phases that stays stable even when an image is blurry.
+- **Gabor Filters:** Directional wave filters (at multiple angles and scales) that strongly respond to curved vs. flat digit strokes (`"2"` vs `"3"`).
+- **Split-PCA & Glyph-Boosted Group Weights:** Standardizing features so each group contributes fairly, boosting inner-digit groups, and using PCA (*Principal Component Analysis*) separately on HOG and Grid features so huge blocks don't drown out small color/digit features.
+- **RBF-SVM (`SVC` with RBF Kernel):** A classical margin classifier that compares each test image's feature vector against thousands of stored reference examples (*support vectors*) to draw smooth nonlinear decision boundaries.
+- **Out-of-Fold (OOF) Platt Calibration:** Fits a small `LogisticRegression` layer on cross-validation decision scores (never on training-fit scores) to turn raw SVM margins into well-behaved probabilities (`0.0` to `1.0`) that sum to `1` across the 5 classes.
+- **HistGradientBoosting (`HistGB`):** An ensemble of classical decision trees where each new tree fixes mistakes left by earlier trees — strong against partial occlusions where an SVM's global vector distance gets disturbed.
+- **Binary `"20 vs 30"` Specialist (`Bin01`):** A dedicated 3-view classifier that looks *only* at the inner circle and asks one question: **"Is this 20 or 30?"**
+- **Gated Chroma Tight-Crop & Confidence-Gated TTA:** Two test-time helpers: cropping tight around colored borders if the sign is small in a wide frame, and testing 4 tiny `±2 px` shifts only when the main prediction is uncertain (`confidence < 88%`).
+- **`float16` Quantization:** Saving the large SVM support-vector tables in 16-bit half precision instead of 32-bit floats, cutting file size nearly in half with negligible numerical difference.
+- **Weighted F1 vs. Macro F1:** *Weighted F1* averages each class's F1 score weighted by how many images belong to that class (the main competition ranking metric); *Macro F1* averages all 5 classes equally, showing whether rare classes like Class `0` perform well too.
+
+---
+
+## 4. How the Pipeline Works (Step-by-Step Walkthrough)
+
+Think of the pipeline as **three different camera "eyes"** cleaning every sign in complementary ways, turning each view into **3,404 classical numbers**, letting **both SVMs and Decision Trees** vote, and calling in a **3-view `"20 vs 30"` specialist** whenever the top two speed limits are close:
 
 ```text
  Input PNG image
     │
     ▼
- 1. Preprocessing (3 Views @ 48×48)
-    ├── V_light : noise-gated impulse clean → damped white balance → dark-lift stretch → noise-gated CLAHE/bilateral
-    ├── V_flat  : noise-gated impulse clean → 2-scale log Retinex (kills shadows & glare) → gentle CLAHE
-    └── V_gated : chroma-ellipse rectify → noise-gated denoise → directional OR isotropic Gaussian Wiener deblur
+ 1. Preprocessing (3 Complementary 48×48 Views)
+    ├── V_light : noise-gated impulse clean → 40% white balance → p2–p98 stretch + dark-lift → MAD noise-gated CLAHE & bilateral filter
+    ├── V_flat  : noise-gated impulse clean → 2-scale log-Retinex (σ=5, σ=14 removes shadows & glare) → CLAHE
+    └── V_gated : chroma-ellipse rectify (96×96) → stretch + CLAHE → noise-gated denoise → motion OR isotropic Wiener deblur → 48×48
     │
     ▼
- 2. Feature Extraction (3,404 classical numbers per view)
-    ├── Shape & Edges     : multi-scale grayscale HOG + mid-core HOG + opponent-color HOG (LAB a*, b*)
-    ├── Digit & Core Cues : soft darkness projections, 4-orientation left-digit gradients, base stroke, CC
-    ├── Blur-Safe Grids   : 12×12 luminance, 12×12 core, 8×8 colour grids, 4×8 polar rings, Gabor bank
-    └── Texture & Colour  : full & core LPQ (blur-invariant phase), HSV/LAB moments, core colour fractions
+ 2. Classical Feature Extraction (3,404 numbers per view)
+    ├── HOG Edge Shapes (2,568 dims) : multi-scale gray HOG + core/mid-core HOG + LAB opponent-color HOG (a*, b*)
+    ├── Blur-Safe Grids (480 dims)   : 12×12 gray, 12×12 core, 8×8 LAB a*/b*, and 4×8 polar rings
+    └── Compact Cues (356 dims)      : soft digit projections, left-digit gradients, digit strokes, Gabor, LPQ (full & core), LAB/HSV color
     │
     ▼
- 3. Normalization & Split-PCA (per view, fitted on training tracks only)
-    ├── StandardScaler + Glyph-Boosted Group Weights (prevents outer-ring HOG from drowning digits)
-    ├── SVM branch (656 dims): PCA(200) HOG (×1.20) + PCA(100) Grid+Polar (×0.85) + 356 Compact (×1.00) → L2-norm
-    └── Tree branch (476 dims): PCA(80) HOG + PCA(40) Grid+Polar + 356 Compact (no L2-norm needed for trees)
+ 3. Group Weighting & Split-PCA (per view, fitted on 80% training tracks only)
+    ├── StandardScaler + Glyph-Boosted Group Weights (prevents outer-ring HOG from drowning small inner digits)
+    ├── SVM Branch (656 dims)  : PCA(200) HOG (×1.20) + PCA(100) Grid+Polar (×0.85) + 356 Compact (×1.00) → L2-normalized
+    └── Tree Branch (476 dims) : PCA(80) HOG + PCA(40) Grid+Polar + 356 Compact (unnormalized for decision-tree thresholds)
     │
     ▼
- 4. Hybrid Ensemble + 3-View Binary "20 vs 30" Specialist (all pure-NumPy at test time)
-    ├── 3 View-Specialized RBF-SVMs (V_light, V_flat, V_gated) with 5-fold track-aware OOF Platt calibrators
-    ├── 2 View-Specialized HistGradientBoosting Tree Ensembles (V_light, V_flat, class_weight={0: 2.0}, blend=0.12)
-    └── 3-View Binary "20 vs 30" Specialist RBF-SVMs (V_light 0.25, V_flat 0.50, V_gated 0.25) on inner-glyph features (443 dims)
-        (smoothly refines P(0) vs P(1) with alpha=0.90 when P(0) + P(1) > 0.70, leaving Classes 2–4 untouched)
+ 4. Hybrid Ensemble + 3-View Binary "20 vs 30" Specialist (all pure-NumPy at inference)
+    ├── 3 View-Specialized RBF-SVMs (V_light 0.45, V_flat 0.30, V_gated 0.25) with 5-fold OOF Platt calibrators
+    ├── 2 View-Specialized HistGB Tree Ensembles (V_light 0.55, V_flat 0.45; class_weight={0: 2.0}; 12% blend weight)
+    └── 3-View Binary "20 vs 30" Specialist (V_light 0.25, V_flat 0.50, V_gated 0.25) using 443 inner-glyph dims
+        (smoothly refines P(0) vs P(1) with alpha=0.90 when P(0) + P(1) > 0.70; Classes 2–4 are untouched)
     │
     ▼
- 5. Smart Inference Fusion (in infer.py)
-    ├── Hybrid + Specialist prediction across all 3 views
-    ├── If chroma tight-crop finds a bordered/far sign: blend in 0.20·P(cropped 3 views)
-    └── If top confidence < 0.88 (ambiguous/hard image): blend in 0.28·P(4 light ±2px TTA shifts)
+ 5. Smart Test-Time Inference Fusion (infer.py)
+    ├── Step A: Run Steps 1–4 on the original image across all 3 views → base probability vector P
+    ├── Step B: If chroma tight-crop finds a bordered/far sign (16%–86% area), run Steps 1–4 on crop → 0.80·P + 0.20·P_crop
+    └── Step C: If top class confidence < 0.88, average 4 deterministic ±2 px shifts on V_light → 0.72·P + 0.28·P_tta
     │
     ▼
- Predicted Class (0–4)
+ Predicted Class (0–4) written deterministically to predictions.csv
 ```
 
-### Why each improvement works (without overfitting!)
+### What Happens in Each Step (and Why)
 
-1. **Noise-gated impulse cleaning, dark-lift & isotropic deblur (`preprocessing_v7.py`):**
-   - If MAD noise `< 6.0` (clean sharp signs), impulse filtering is skipped so 1 px digit strokes stay razor-sharp; when noisy (`≥ 6.0`), isolated salt-and-pepper spikes are removed cleanly.
-   - White balance is damped (`40%`) so Class 4's blue disc keeps its colour; `p2–p98` stretch + adaptive gamma dark-lift run **before** noise estimation so `deep_night` noise is properly denoised instead of sharpened.
-   - `V_flat` uses two-scale log Retinex (`σ=5`, `σ=14`) to remove shadows and glare smoothly.
-   - `V_gated` adds an **isotropic Gaussian Wiener deblur** fallback (`_gaussian_psf`) when sharpness is low and blur is non-directional (`lens_blur` / `defocus_blur`), complementing its directional motion-blur deblurrer.
-2. **Blur-safe & colour-opponent features (`features_v7.py`):**
-   - Adding **opponent-color HOG** (`LAB a*` red–green, `b*` blue–yellow), **low-frequency normalized grids** (`12×12` `L`, `8×8` `a*`/`b*`, `4×8` polar rings), **multi-scale Gabor filters**, **core LPQ**, **soft continuous glyph projections**, and **4-orientation left-glyph gradients** gives smooth, blur- and low-resolution-tolerant cues.
-3. **Glyph-Boosted Group Weights + Split-PCA + Hybrid SVMs & Trees (`train_v7.py`):**
-   - Group weights boost inner-glyph features (`hog_core`, `digit_stroke`, `dir_grad`, `core_color`, `lpq_core`) and cap outer-ring HOG. Unsupervised PCA compresses redundant HOG (`2,568 → 200`) and Grid+Polar (`480 → 100`) while keeping all 356 compact cues uncompressed.
-   - Combining **3 view-specialized RBF-SVMs** with **2 class-weighted `HistGradientBoosting` tree ensembles (`class_weight={0: 2.0}`)** provides genuine model diversity: SVMs excel at smooth boundary geometry, while trees ignore corrupted features under partial occlusion or local glare.
-4. **3-View Binary `"20 vs 30"` Inner-Digit Specialist (`train_v7.py`, `svm_export.py`):**
-   - A 5-class PCA spends most of its capacity separating circles, triangles, trucks, and arrows. A dedicated **3-view ensemble** of binary RBF-SVMs (`V_light=0.25`, `V_flat=0.50`, `V_gated=0.25`) trained strictly on Class 0 vs. Class 1 using **only inner-glyph features** (`hog_core`, `hog_midcore`, `grid_core12`, `digit_stroke`, `dir_grad`, `soft_proj`, `gabor`, `lpq_core`, `glyph_left`, `core_color`) focuses 100% on `"2"` vs. `"3"`, refining `P(0)` vs. `P(1)` (`alpha=0.90`, `cal_cw={0: 1.55}`) without affecting Classes 2–4 or suffering from single-view blind spots.
-   - Support vector matrices are quantized to `float16` inside `models/v7/model.npz` (upcast to `float64` at load time), cutting bundle size from `96.92 MB` to `62.61 MB` (`59.71 MiB`) with `100.00%` Sklearn equivalence.
-5. **Gated 3-View Chroma Tight-Crop + Confidence-Gated TTA (`infer.py`):**
-   - Pure test-time strategies (zero training parameters!). When HSV segmentation detects an outer margin/far sign, all 3 views run on the cropped sign (`0.20` weight). Only when confidence `< 0.88` does it average 4 deterministic `±2 px` shifts on `V_light`.
+1. **Step 1 — Building 3 Complementary Views at `48×48` ([`src/v7/preprocessing_v7.py`](src/v7/preprocessing_v7.py)):**
+   - **What it does:** Every input image (whatever its original size, aspect ratio, or bit depth) is resized cleanly into three `48×48` restorations designed for different defects:
+     - **`V_light`** cleans isolated salt-and-pepper spikes *only* if MAD noise `≥ 6.0`, balances color tints softly (`40%`), stretches brightness (`p2–p98`) and lifts deep-night shadows (`adaptive gamma` when median lightness `< 100`) **before** measuring final noise, then chooses mild or strong CLAHE + bilateral smoothing + optional sharpening depending on how noisy the stretched image is.
+     - **`V_flat`** focuses on harsh uneven shadows and bright glare spots by subtracting two blurred illumination estimates in log space (`σ=5` and `σ=14`) and applying `CLAHE`.
+     - **`V_gated`** works at `96×96` first: it straightens perspective-squashed ovals (`ellipse_rectify`), picks denoising strength from MAD noise (`fastNlMeans` for extreme noise `> 22`, bilateral otherwise), and then runs either **directional motion Wiener deblurring** (if edges show one blurred streak direction and noise `< 16`) or **isotropic Gaussian Wiener deblurring** (if the image is unfocused with noise `< 12` and low Laplacian sharpness).
+   - **Why:** No single filter handles dark night noise, diagonal shadows, motion blur, and crisp clean signs equally well. Having three views ensures at least one view always keeps clean digit structure.
+
+2. **Step 2 — Extracting 3,404 Classical Features per View ([`src/v7/features_v7.py`](src/v7/features_v7.py)):**
+   - **What it does:** Turns each `48×48` image into a structured 3,404-number vector covering four visual families:
+     - **Shape & Edge HOGs (`2,568` dims):** Full-sign HOG (`8×8` and `12×12` cells), fine `24×24` center-core HOG (`4×4` cells), mid-core HOG, coarse `24×24`/`16×16` downscaled HOG (survives heavy blur), plus **opponent-color HOG** on LAB `a*` (red edges) and `b*` (blue/yellow edges).
+     - **Blur-Safe Spatial & Polar Grids (`480` dims):** Downsampled normalized brightness (`12×12` full + `12×12` core), color grids (`8×8` `a*` and `b*`), and `4×8` polar ring averages — capturing coarse layout even when sharp edges vanish at `10×10` resolution.
+     - **Digit & Inner-Core Structure (`115` dims):** Soft vertical/horizontal ink projections (`64` dims), 4-orientation left-half gradients (`16` dims, targeting where `"2"` and `"3"` differ most), base digit stroke descriptors (`8` dims), connected-component counts (`3` dims), and quadrant statistics (`24` dims).
+     - **Blur-Invariant Texture, Geometry & Color (`241` dims):** Multi-scale Gabor responses (`24` dims), `64`-bin LPQ on the full sign + `64`-bin LPQ on the center core (`128` dims total), HSV/LAB moments and red/blue/black/white core fractions (`21` dims), plus outer border geometry, symmetry, and radial/annular profiles (`17` dims).
+   - **Why:** HOG alone is vulnerable to heavy blur and ignores color; grids and LPQ survive blur; core red fractions immediately separate Class `2` (red truck) from `0`/`1`.
+
+3. **Step 3 — Group Weighting & Split-PCA ([`src/v7/train_v7.py`](src/v7/train_v7.py)):**
+   - **What it does:** Scales every feature by `StandardScaler` (fitted strictly on training tracks), multiplies each feature group by variance-balancing weights (`~1/√dim`) with extra weight (`GLYPH_WEIGHT_OVERRIDES`) on inner-digit and core-color cues, and then runs **PCA separately** on the large `HOG` block (`2,568 → 200` for SVMs, `80` for trees) and `Grid+Polar` block (`480 → 100` for SVMs, `40` for trees), while keeping all `356` compact features uncompressed. For SVMs, each block is L2-normalized with block weights (`1.20 : 0.85 : 1.00`) and L2-normalized again.
+   - **Why:** Plain PCA over all 3,404 columns would spend almost every component on the `1,088`-dim outer-ring HOG and ignore the `15`-dim `core_color` or `16`-dim `dir_grad`. Splitting PCA preserves every specialized signal.
+
+4. **Step 4 — Hybrid Ensemble + 3-View Binary `"20 vs 30"` Specialist ([`src/v7/train_v7.py`](src/v7/train_v7.py), [`src/v7/svm_export.py`](src/v7/svm_export.py)):**
+   - **What it does:** Combines three complementary classical ML components, all exported as plain NumPy arrays (no `.joblib` / pickle needed at inference time):
+     1. **Three 5-Class RBF-SVMs** (`C=16.0`, `class_weight={0: 2.0}`, one per view `V_light / V_flat / V_gated` with weights `[0.45, 0.30, 0.25]`), each converted to calibrated probabilities via a 5-fold out-of-fold `LogisticRegression` (`CAL_CLASS_WEIGHTS={0: 1.40}`).
+     2. **Two 5-Class `HistGradientBoosting` Tree Ensembles** on `V_light` (`0.55`) and `V_flat` (`0.45`) with `{0: 2.0}`, blended at **`12%`** (`HGB_BLEND=0.12`) with the SVMs (`88%`). SVMs draw smooth curved boundaries across all features, while trees isolate sharp feature thresholds when part of a sign is occluded.
+     3. **A 3-View Binary `"20 vs 30"` Specialist (`Bin01`):** Three binary RBF-SVMs trained *strictly on Class `0` vs Class `1`* across `V_light (0.25)`, **`V_flat (0.50)`** (strongest on flattened shadows/glare), and `V_gated (0.25)` using only inner-digit features (`hog_core`, `hog_midcore` → `PCA 150`; `grid_core12` → `PCA 48`; `245` compact inner cues = `443` dims total, `cal_cw={0: 1.55}`). It smoothly re-splits `P(0)` and `P(1)` (`alpha=0.90`) only when `P(0) + P(1) > 0.70`, leaving `P(2), P(3), P(4)` completely unchanged.
+   - **Why:** A 5-class model spends most of its capacity separating circles, triangles, trucks, and arrows. Dedicating a 3-view binary specialist to the inner circle boosted **Class `0` F1 by +3.58% (`78.11% → 81.69%`)** and **Class `1` F1 by +0.91% (`88.06% → 88.97%`)** on the pooled test evaluation without touching other classes. Storing SVM support vectors as `float16` keeps the full model at **`62.61 MB` (`59.71 MiB`)** with **`100.00%`** label agreement.
+
+5. **Step 5 — Smart Test-Time Inference Fusion ([`src/v7/infer.py`](src/v7/infer.py)):**
+   - **What it does:** After scoring the full image across all 3 views:
+     - **Gated Chroma Tight-Crop:** Checks HSV red/blue rim contours; if the sign is a smaller region inside black borders or wide scenery (`16%–86%` of image area), re-runs all 3 views on that tight crop and blends it in (`0.20` weight).
+     - **Confidence-Gated TTA:** If the top predicted class probability is still `< 0.88`, runs 4 deterministic `±2 px` shifts on `V_light` and blends them in (`0.28` weight) to rescue borderline off-center crops.
+   - **Why:** Clean, centered signs (`≥ 88%` confidence) pay zero extra runtime and never get distorted, while awkward borders or slight crop shifts get an automatic second look.
 
 ---
 
-## 4. Training Data, Zero-Leakage Split & Stratified Augmentation
+## 5. Training Data, Zero-Leakage Split & Stratified Augmentation
 
 **Base dataset (`0/ … 4/`):** 6,960 images across 232 physical sign tracks (~30 consecutive frames per physical sign).
 
@@ -144,16 +187,16 @@ Think of the pipeline as **three specialist eyes** cleaning each sign in differe
 ### Retraining from Scratch
 ```bash
 python src/v7/extract_features.py     # Builds features/features_v7_aug.npz (3 views × 30,150 samples)
-python train.py                       # Fits 3 SVMs + 2 HistGBs + Bin01 Specialist + exports models/v7/model.npz
+python train.py                       # Fits 3 SVMs + 2 HistGBs + 3-View Bin01 Specialist + exports models/v7/model.npz
 ```
 
 ---
 
-## 5. Before vs. After Performance Comparison
+## 6. Before vs. After Performance Comparison
 
 > **Important:** The model is trained **strictly on the 80% training tracks**. None of the held-out tracks or `test_data/` folders were ever used for training, scaling, PCA fitting, or parameter selection.
 
-### 5.1 Training Cross-Validation & Held-Out Track Split (`train.py`)
+### 6.1 Training Cross-Validation & Held-Out Track Split (`train.py`)
 
 | Evaluation Set | Baseline V7 Acc | Final Acc | Δ Acc | Baseline V7 Weighted F1 | Final Weighted F1 | Δ Weighted F1 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -166,7 +209,7 @@ python train.py                       # Fits 3 SVMs + 2 HistGBs + Bin01 Speciali
 
 *(Macro F1 jumped **77.79% → 85.06%** (+7.27%) on 5-Fold Training CV and **81.17% → 88.45%** (+7.28%) on 20% Held-Out Tracks; Held-Out Class 0 F1 reached **82.24%**.)*
 
-### 5.2 End-to-End `predict.py` on Test Benchmarks (`test_data/`)
+### 6.2 End-to-End `predict.py` on Test Benchmarks (`test_data/`)
 
 | Test Dataset (`N`) | Baseline V7 Acc | Final Acc | Δ Acc | Baseline V7 Weighted F1 | Final Weighted F1 | Δ Weighted F1 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -200,10 +243,10 @@ python train.py                       # Fits 3 SVMs + 2 HistGBs + Bin01 Speciali
 
 ---
 
-## 6. Quick Reference for Discussion & 2-Hour Extension
+## 7. Quick Reference for Discussion & 2-Hour Extension
 
 - **Want to add or modify a preprocessing step?** Edit `view_light`, `view_flat`, `view_gated`, or `chroma_tight_crop` in [`src/v7/preprocessing_v7.py`](src/v7/preprocessing_v7.py).
 - **Want to add a new classical feature?** Append it in `extract_features_v7` and register its name & length in `FEATURE_GROUPS` (plus `HOG_GROUP_NAMES` or `GRID_POLAR_GROUP_NAMES` if it should be PCA-compressed) inside [`src/v7/features_v7.py`](src/v7/features_v7.py).
 - **Want to adjust classifier hyperparameters, PCA dims, tree blend, specialist blend, or group weights?** Edit the top constants (`PCA_HOG_DIM`, `PCA_GRID_DIM`, `SVM_C`, `SVM_CLASS_WEIGHTS`, `CAL_CLASS_WEIGHTS`, `HGB_BLEND`, `BIN01_ALPHA`, `BIN01_VIEW_WEIGHTS`, `BIN01_CAL_CW`, `GLYPH_WEIGHT_OVERRIDES`, `VIEW_WEIGHTS`) in [`src/v7/train_v7.py`](src/v7/train_v7.py) and re-run `python train.py`.
 - **Want to adjust inference blending or TTA?** Edit `predict_proba` in [`src/v7/infer.py`](src/v7/infer.py).
-- **Why pure NumPy `.npz` instead of `.joblib` at grading time?** [`src/v7/svm_export.py`](src/v7/svm_export.py) stores all SVM support vectors, PCA matrices, calibrators, `HistGradientBoosting` decision trees, and the Binary `"20 vs 30"` Specialist as plain NumPy arrays, eliminating pickle/scikit-learn version mismatches completely.
+- **Why pure NumPy `.npz` instead of `.joblib` at grading time?** [`src/v7/svm_export.py`](src/v7/svm_export.py) stores all SVM support vectors (`float16`), PCA matrices, calibrators, `HistGradientBoosting` decision trees, and the 3-View Binary `"20 vs 30"` Specialist as plain NumPy arrays, eliminating pickle/scikit-learn version mismatches completely.
