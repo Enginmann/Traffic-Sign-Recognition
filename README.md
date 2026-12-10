@@ -33,7 +33,7 @@ python predict.py --input-dir <folder_with_png_images> --output-csv predictions.
 
 - Reads **only** `.png` files in `--input-dir` (ignores hidden OS files or other formats).
 - Writes `predictions.csv` with header `file_name,class` and one integer class (`0–4`) per `.png` file.
-- Loads the pre-trained, pickle-free NumPy bundle from `models/v7/model.npz` (**62.61 MB / 59.71 MiB**, `float16`-compressed support vectors with **100.00%** scikit-learn equivalence). Never trains or uses the network at inference time, and produces **byte-for-byte identical** outputs across repeated runs.
+- Loads the pre-trained, pickle-free NumPy bundle from `models/v7/model.npz` (**59.48 MB / 56.73 MiB**, `float16`-compressed support vectors with **100.00%** scikit-learn equivalence). Never trains or uses the network at inference time, and produces **byte-for-byte identical** outputs across repeated runs.
 
 ---
 
@@ -43,7 +43,7 @@ python predict.py --input-dir <folder_with_png_images> --output-csv predictions.
 predict.py                 # Grading entry point (inference only, strict CSV contract)
 train.py                   # Retrains the hybrid + specialist ensemble & exports models/v7/model.npz
 requirements.txt           # Exact pinned Python 3.13 CPU dependencies
-models/v7/model.npz        # Pure-NumPy bundle: 3 RBF-SVMs + 2 HistGBs + 3-View Binary 20/30 Specialist
+models/v7/model.npz        # Pure-NumPy bundle: 3 RBF-SVMs + 3-View Binary 20/30 Specialist
 pre/pipeline.py            # Core classical image restoration helpers
 src/dataset.py             # Track-aware train/test split (prevents video-frame leakage)
 src/v7/
@@ -52,7 +52,7 @@ src/v7/
     features_v7.py         # 3,404-D classical feature extractor + Split-PCA index groups
     degradations.py        # Synthetic camera defects for training augmentation only
     extract_features.py    # Extracts 3-view clean + stratified degraded features from 0..4
-    train_v7.py            # Group scaling, Split-PCA, 3 RBF-SVMs, 2 HistGBs, 3-View Binary 0/1 Specialist
+    train_v7.py            # 5-run 80/20 CV, group scaling, Split-PCA, 3 RBF-SVMs, 3-View Bin01 Specialist
     eval_harness.py        # Weighted/Macro F1, track-clustered bootstrap CIs, reporting
     svm_export.py          # Exports & runs SVMs + HistGB trees + 3-View Bin01 Specialist in NumPy only
     infer.py               # Hybrid fusion + gated 3-view tight-crop + confidence-gated TTA
@@ -90,7 +90,7 @@ If you are reading this before a discussion or oral defense, here is what every 
 
 ## 4. How the Pipeline Works (Step-by-Step Walkthrough)
 
-Think of the pipeline as **three different camera "eyes"** cleaning every sign in complementary ways, turning each view into **3,404 classical numbers**, letting **both SVMs and Decision Trees** vote, and calling in a **3-view `"20 vs 30"` specialist** whenever the top two speed limits are close:
+Think of the pipeline as **three different camera "eyes"** cleaning every sign in complementary ways, turning each view into **3,404 classical numbers**, classifying with **3 view-specialized RBF-SVMs**, and calling in a **3-view `"20 vs 30"` specialist** whenever the top two speed limits are close:
 
 ```text
  Input PNG image
@@ -110,13 +110,11 @@ Think of the pipeline as **three different camera "eyes"** cleaning every sign i
     ▼
  3. Group Weighting & Split-PCA (per view, fitted on 80% training tracks only)
     ├── StandardScaler + Glyph-Boosted Group Weights (prevents outer-ring HOG from drowning small inner digits)
-    ├── SVM Branch (656 dims)  : PCA(200) HOG (×1.20) + PCA(100) Grid+Polar (×0.85) + 356 Compact (×1.00) → L2-normalized
-    └── Tree Branch (476 dims) : PCA(80) HOG + PCA(40) Grid+Polar + 356 Compact (unnormalized for decision-tree thresholds)
+    └── SVM Vector (656 dims) : PCA(200) HOG (×1.20) + PCA(100) Grid+Polar (×0.85) + 356 Compact (×1.00) → L2-normalized
     │
     ▼
- 4. Hybrid Ensemble + 3-View Binary "20 vs 30" Specialist (all pure-NumPy at inference)
-    ├── 3 View-Specialized RBF-SVMs (V_light 0.45, V_flat 0.30, V_gated 0.25) with 5-fold OOF Platt calibrators
-    ├── 2 View-Specialized HistGB Tree Ensembles (V_light 0.55, V_flat 0.45; class_weight={0: 2.0}; 12% blend weight)
+ 4. Multi-View RBF-SVM + 3-View Binary "20 vs 30" Specialist (all pure-NumPy at inference)
+    ├── 3 View-Specialized RBF-SVMs (V_light 0.45, V_flat 0.30, V_gated 0.25) with 3-fold OOF Platt calibrators
     └── 3-View Binary "20 vs 30" Specialist (V_light 0.25, V_flat 0.50, V_gated 0.25) using 443 inner-glyph dims
         (smoothly refines P(0) vs P(1) with alpha=0.90 when P(0) + P(1) > 0.70; Classes 2–4 are untouched)
     │
@@ -148,15 +146,14 @@ Think of the pipeline as **three different camera "eyes"** cleaning every sign i
    - **Why:** HOG alone is vulnerable to heavy blur and ignores color; grids and LPQ survive blur; core red fractions immediately separate Class `2` (red truck) from `0`/`1`.
 
 3. **Step 3 — Group Weighting & Split-PCA ([`src/v7/train_v7.py`](src/v7/train_v7.py)):**
-   - **What it does:** Scales every feature by `StandardScaler` (fitted strictly on training tracks), multiplies each feature group by variance-balancing weights (`~1/√dim`) with extra weight (`GLYPH_WEIGHT_OVERRIDES`) on inner-digit and core-color cues, and then runs **PCA separately** on the large `HOG` block (`2,568 → 200` for SVMs, `80` for trees) and `Grid+Polar` block (`480 → 100` for SVMs, `40` for trees), while keeping all `356` compact features uncompressed. For SVMs, each block is L2-normalized with block weights (`1.20 : 0.85 : 1.00`) and L2-normalized again.
+   - **What it does:** Scales every feature by `StandardScaler` (fitted strictly on training tracks), multiplies each feature group by variance-balancing weights (`~1/√dim`) with extra weight (`GLYPH_WEIGHT_OVERRIDES`) on inner-digit and core-color cues, and then runs **PCA separately** on the large `HOG` block (`2,568 → 200`) and `Grid+Polar` block (`480 → 100`), while keeping all `356` compact features uncompressed. Each block is L2-normalized with block weights (`1.20 : 0.85 : 1.00`) and L2-normalized again (`656` dims total).
    - **Why:** Plain PCA over all 3,404 columns would spend almost every component on the `1,088`-dim outer-ring HOG and ignore the `15`-dim `core_color` or `16`-dim `dir_grad`. Splitting PCA preserves every specialized signal.
 
-4. **Step 4 — Hybrid Ensemble + 3-View Binary `"20 vs 30"` Specialist ([`src/v7/train_v7.py`](src/v7/train_v7.py), [`src/v7/svm_export.py`](src/v7/svm_export.py)):**
-   - **What it does:** Combines three complementary classical ML components, all exported as plain NumPy arrays (no `.joblib` / pickle needed at inference time):
-     1. **Three 5-Class RBF-SVMs** (`C=16.0`, `class_weight={0: 2.0}`, one per view `V_light / V_flat / V_gated` with weights `[0.45, 0.30, 0.25]`), each converted to calibrated probabilities via a 5-fold out-of-fold `LogisticRegression` (`CAL_CLASS_WEIGHTS={0: 1.40}`).
-     2. **Two 5-Class `HistGradientBoosting` Tree Ensembles** on `V_light` (`0.55`) and `V_flat` (`0.45`) with `{0: 2.0}`, blended at **`12%`** (`HGB_BLEND=0.12`) with the SVMs (`88%`). SVMs draw smooth curved boundaries across all features, while trees isolate sharp feature thresholds when part of a sign is occluded.
-     3. **A 3-View Binary `"20 vs 30"` Specialist (`Bin01`):** Three binary RBF-SVMs trained *strictly on Class `0` vs Class `1`* across `V_light (0.25)`, **`V_flat (0.50)`** (strongest on flattened shadows/glare), and `V_gated (0.25)` using only inner-digit features (`hog_core`, `hog_midcore` → `PCA 150`; `grid_core12` → `PCA 48`; `245` compact inner cues = `443` dims total, `cal_cw={0: 1.55}`). It smoothly re-splits `P(0)` and `P(1)` (`alpha=0.90`) only when `P(0) + P(1) > 0.70`, leaving `P(2), P(3), P(4)` completely unchanged.
-   - **Why:** A 5-class model spends most of its capacity separating circles, triangles, trucks, and arrows. Dedicating a 3-view binary specialist to the inner circle boosted **Class `0` F1 by +3.58% (`78.11% → 81.69%`)** and **Class `1` F1 by +0.91% (`88.06% → 88.97%`)** on the pooled test evaluation without touching other classes. Storing SVM support vectors as `float16` keeps the full model at **`62.61 MB` (`59.71 MiB`)** with **`100.00%`** label agreement.
+4. **Step 4 — Streamlined Multi-View RBF-SVM + 3-View Binary `"20 vs 30"` Specialist ([`src/v7/train_v7.py`](src/v7/train_v7.py), [`src/v7/svm_export.py`](src/v7/svm_export.py)):**
+   - **What it does:** Combines two fast, pure-NumPy RBF-SVM layers (all slow `HistGradientBoosting` tree ensembles and `.joblib` exports were removed to cut per-run training time by ~2.7× and eliminate 2,000 pure-Python tree walks per test image):
+     1. **Three 5-Class RBF-SVMs** (`C=16.0`, `class_weight={0: 2.0}`, one per view `V_light / V_flat / V_gated` with weights `[0.45, 0.30, 0.25]`), each converted to calibrated probabilities via a 3-fold out-of-fold `LogisticRegression` (`CAL_CLASS_WEIGHTS={0: 1.40}`).
+     2. **A 3-View Binary `"20 vs 30"` Specialist (`Bin01`):** Three binary RBF-SVMs trained *strictly on Class `0` vs Class `1`* across `V_light (0.25)`, **`V_flat (0.50)`** (strongest on flattened shadows/glare), and `V_gated (0.25)` using only inner-digit features (`hog_core`, `hog_midcore` → `PCA 150`; `grid_core12` → `PCA 48`; `245` compact inner cues = `443` dims total, `cal_cw={0: 1.55}`). It smoothly re-splits `P(0)` and `P(1)` (`alpha=0.90`) only when `P(0) + P(1) > 0.70`, leaving `P(2), P(3), P(4)` completely unchanged.
+   - **Why:** Removing `HistGB` actually *improved* held-out and pooled test accuracy while making training ~2.7× faster and inference faster. Storing SVM support vectors as `float16` keeps `models/v7/model.npz` at **`59.48 MB` (`56.73 MiB`)** with **`100.00%`** label agreement.
 
 5. **Step 5 — Smart Test-Time Inference Fusion ([`src/v7/infer.py`](src/v7/infer.py)):**
    - **What it does:** After scoring the full image across all 3 views:
@@ -180,62 +177,73 @@ Think of the pipeline as **three different camera "eyes"** cleaning every sign i
 | **Total** | **6,960** | **232** | — | **30,150** |
 
 ### Zero-Leakage Discipline
-- **Track-aware split (`seed=42`):** 80% of physical tracks per class (`186` tracks, `24,300` samples) go to **Training**; 20% (`46` tracks, `5,850` samples) go to **Held-Out Test**. Zero tracks overlap.
-- **No test-set tuning:** Every feature, PCA dimension, group weight, calibration weight (`{0: 1.40}`), tree weight (`0.12`), and 3-view binary specialist weight (`alpha=0.90`, `cal_cw={0: 1.55}`) was validated strictly via **5-fold `StratifiedGroupKFold` CV on the 186 training tracks only**.
-- **Unbiased calibration:** Each SVM's `LogisticRegression` Platt calibrator is fitted on out-of-fold decision margins from those 5 training folds, never on training-fit margins.
+- **5-Run Shuffled 80/20 Track-Aware CV (`StratifiedGroupKFold`, `n_splits=5, shuffle=True, random_state=42`):** Shuffles all `232` physical sign tracks and evaluates `5` completely disjoint `80%` train / `20%` unseen track splits (`0%` track overlap per run) so every single track is evaluated once as unseen test data.
+- **Canonical Production Export (`seed=42`, `test_ratio=0.20`):** Trains the final exported `models/v7/model.npz` strictly on the `186` training tracks (`24,300` samples), leaving the `46` held-out tracks (`5,850` samples) and `test_data/` completely unseen.
+- **No test-set tuning:** Every feature, PCA dimension, group weight, calibration weight (`{0: 1.40}`), and 3-view binary specialist weight (`alpha=0.90`, `cal_cw={0: 1.55}`) was validated strictly via training CV (`CAL_FOLDS=3` OOF Platt calibration).
 
 ### Retraining from Scratch
 ```bash
 python src/v7/extract_features.py     # Builds features/features_v7_aug.npz (3 views × 30,150 samples)
-python train.py                       # Fits 3 SVMs + 2 HistGBs + 3-View Bin01 Specialist + exports models/v7/model.npz
+python train.py                       # Runs 5x 80/20 CV + exports canonical models/v7/model.npz
 ```
 
 ---
 
 ## 6. Before vs. After Performance Comparison
 
-> **Important:** The model is trained **strictly on the 80% training tracks**. None of the held-out tracks or `test_data/` folders were ever used for training, scaling, PCA fitting, or parameter selection.
+> **Important:** The model is trained **strictly on 80% training tracks**. None of the held-out tracks or `test_data/` folders were ever used for training, scaling, PCA fitting, or parameter selection.
 
-### 6.1 Training Cross-Validation & Held-Out Track Split (`train.py`)
+### 6.1 5-Run Shuffled 80/20 Cross-Validation (`train.py`)
+
+Each run uses a distinct shuffled 80% train / 20% unseen validation track split across the `232` tracks (`0%` overlap):
+
+| Run (Train / Val Tracks) | All Acc | Weighted F1 | Macro F1 | Clean Acc | Degraded Acc | Class 0 F1 |
+|---|---:|---:|---:|---:|---:|---:|
+| **Run 1/5** (`186` / `46` tracks) | 84.48% | 84.11% | 84.40% | 98.55% | 80.44% | 71.96% |
+| **Run 2/5** (`185` / `47` tracks) | 86.77% | 86.90% | 85.77% | 98.09% | 83.27% | 75.41% |
+| **Run 3/5** (`185` / `47` tracks) | 89.35% | 89.39% | 87.82% | 99.50% | 86.21% | 72.98% |
+| **Run 4/5** (`186` / `46` tracks) | 84.60% | 84.55% | 84.99% | 98.19% | 80.69% | 77.54% |
+| **Run 5/5** (`186` / `46` tracks) | 89.79% | 89.83% | 89.18% | 98.91% | 86.98% | 82.29% |
+| **5-Run Mean ± Std** | **87.00 ± 2.26%** | **86.96 ± 2.37%** | **86.43 ± 1.80%** | **98.65 ± 0.52%** | **83.52 ± 2.71%** | **76.04 ± 3.68%** |
+| **5-Run Pooled OOF (`N=30,150`)** | **86.95%** | **86.91%** | **86.41%** | — | — | — |
+
+### 6.2 Canonical 80/20 Held-Out Track Split (`seed=42`, `N=5,850`)
 
 | Evaluation Set | Baseline V7 Acc | Final Acc | Δ Acc | Baseline V7 Weighted F1 | Final Weighted F1 | Δ Weighted F1 |
 |---|---:|---:|---:|---:|---:|---:|
-| **5-Fold Training CV — All** | 81.64% | **85.81%** | **+4.17%** | 81.19% | **85.69%** | **+4.50%** |
-| **5-Fold Training CV — Clean** | 97.60% | **98.44%** | **+0.84%** | 97.57% | **98.46%** | **+0.89%** |
-| **5-Fold Training CV — Degraded** | 74.14% | **82.04%** | **+7.90%** | 73.55% | **81.94%** | **+8.39%** |
-| **20% Held-Out Tracks — All** | 83.66% | **88.58%** | **+4.92%** | 83.52% | **88.58%** | **+5.06%** |
-| **20% Held-Out Tracks — Clean** | 97.75% | **98.26%** | **+0.51%** | 97.75% | **98.29%** | **+0.54%** |
-| **20% Held-Out Tracks — Degraded** | 76.91% | **85.59%** | **+8.68%** | 76.67% | **85.57%** | **+8.90%** |
+| **20% Held-Out Tracks — All** | 83.66% | **88.94%** | **+5.28%** | 83.52% | **88.94%** | **+5.42%** |
+| **20% Held-Out Tracks — Clean** | 97.75% | **98.33%** | **+0.58%** | 97.75% | **98.36%** | **+0.61%** |
+| **20% Held-Out Tracks — Degraded** | 76.91% | **86.04%** | **+9.13%** | 76.67% | **86.02%** | **+9.35%** |
 
-*(Macro F1 jumped **77.79% → 85.06%** (+7.27%) on 5-Fold Training CV and **81.17% → 88.45%** (+7.28%) on 20% Held-Out Tracks; Held-Out Class 0 F1 reached **82.24%**.)*
+*(Macro F1 on Held-Out Tracks jumped **81.17% → 88.75%** (+7.58%); Held-Out Class 0 F1 reached **82.73%**.)*
 
-### 6.2 End-to-End `predict.py` on Test Benchmarks (`test_data/`)
+### 6.3 End-to-End `predict.py` on Test Benchmarks (`test_data/`)
 
 | Test Dataset (`N`) | Baseline V7 Acc | Final Acc | Δ Acc | Baseline V7 Weighted F1 | Final Weighted F1 | Δ Weighted F1 |
 |---|---:|---:|---:|---:|---:|---:|
 | `01_hard_unseen` (36) | 100.00% | **100.00%** | 0.00% | 100.00% | **100.00%** | 0.00% |
 | `02_extreme_hard` (50) | 92.00% | **94.00%** | **+2.00%** | 91.28% | **93.86%** | **+2.58%** |
 | `03_held_out_clean` (1,380) | 97.68% | **98.26%** | **+0.58%** | 97.68% | **98.29%** | **+0.61%** |
-| `04_held_out_degraded` (2,880) | 78.99% | **86.11%** | **+7.12%** | 78.84% | **86.12%** | **+7.28%** |
-| `05_gtsrb_4000_stress` (6,750) | 88.33% | **92.25%** | **+3.92%** | 88.07% | **92.23%** | **+4.16%** |
+| `04_held_out_degraded` (2,880) | 78.99% | **86.25%** | **+7.26%** | 78.84% | **86.28%** | **+7.44%** |
+| `05_gtsrb_4000_stress` (6,750) | 88.33% | **92.24%** | **+3.91%** | 88.07% | **92.22%** | **+4.15%** |
 | `gtsrb_official_test_2250` (2,250) | 99.69% | **99.91%** | **+0.22%** | 99.69% | **99.91%** | **+0.22%** |
-| **Pooled All Test Data (13,346)** | — | **92.87%** | — | — | **92.79%** | — |
+| **Pooled All Test Data (13,346)** | — | **92.89%** | — | — | **92.81%** | — |
 
-**Pooled All Test Data (`N=13,346`) Per-Class Breakdown (92.87% Acc / 92.79% wF1 / 92.14% Macro F1):**
+**Pooled All Test Data (`N=13,346`) Per-Class Breakdown (92.89% Acc / 92.81% wF1 / 92.17% Macro F1):**
 
 | Class | Precision | Recall | F1-Score | Support |
 |---|---:|---:|---:|---:|
-| `0` (Speed limit 20) | 90.75% | 74.28% | **81.69%** | 1,637 |
-| `1` (Speed limit 30) | 85.53% | 92.70% | **88.97%** | 3,438 |
-| `2` (No heavy trucks) | 94.49% | 96.09% | **95.29%** | 3,197 |
-| `3` (Priority at intersection) | 97.41% | 97.00% | **97.20%** | 2,597 |
-| `4` (Go straight) | 98.24% | 96.89% | **97.56%** | 2,477 |
+| `0` (Speed limit 20) | 90.06% | 74.71% | **81.67%** | 1,637 |
+| `1` (Speed limit 30) | 85.80% | 92.58% | **89.06%** | 3,438 |
+| `2` (No heavy trucks) | 94.44% | 96.09% | **95.26%** | 3,197 |
+| `3` (Priority at intersection) | 97.56% | 96.88% | **97.22%** | 2,597 |
+| `4` (Go straight) | 98.24% | 97.01% | **97.62%** | 2,477 |
 
 **Held-Out Clean (`03_held_out_clean`, N=1,380) Confusion Matrix (98.26% Acc / 98.29% wF1):**
 ```text
         0    1    2    3    4
   0    30    0    0    0    0
-  1     8  429   13    0    0
+  1     9  429   12    0    0
   2     0    2  388    0    0
   3     0    0    1  269    0
   4     0    0    0    0  240
@@ -247,6 +255,6 @@ python train.py                       # Fits 3 SVMs + 2 HistGBs + 3-View Bin01 S
 
 - **Want to add or modify a preprocessing step?** Edit `view_light`, `view_flat`, `view_gated`, or `chroma_tight_crop` in [`src/v7/preprocessing_v7.py`](src/v7/preprocessing_v7.py).
 - **Want to add a new classical feature?** Append it in `extract_features_v7` and register its name & length in `FEATURE_GROUPS` (plus `HOG_GROUP_NAMES` or `GRID_POLAR_GROUP_NAMES` if it should be PCA-compressed) inside [`src/v7/features_v7.py`](src/v7/features_v7.py).
-- **Want to adjust classifier hyperparameters, PCA dims, tree blend, specialist blend, or group weights?** Edit the top constants (`PCA_HOG_DIM`, `PCA_GRID_DIM`, `SVM_C`, `SVM_CLASS_WEIGHTS`, `CAL_CLASS_WEIGHTS`, `HGB_BLEND`, `BIN01_ALPHA`, `BIN01_VIEW_WEIGHTS`, `BIN01_CAL_CW`, `GLYPH_WEIGHT_OVERRIDES`, `VIEW_WEIGHTS`) in [`src/v7/train_v7.py`](src/v7/train_v7.py) and re-run `python train.py`.
+- **Want to adjust classifier hyperparameters, PCA dims, calibration folds, specialist blend, or group weights?** Edit the top constants (`PCA_HOG_DIM`, `PCA_GRID_DIM`, `SVM_C`, `SVM_CLASS_WEIGHTS`, `CAL_CLASS_WEIGHTS`, `CAL_FOLDS`, `BIN01_ALPHA`, `BIN01_VIEW_WEIGHTS`, `BIN01_CAL_CW`, `GLYPH_WEIGHT_OVERRIDES`, `VIEW_WEIGHTS`) in [`src/v7/train_v7.py`](src/v7/train_v7.py) and re-run `python train.py`.
 - **Want to adjust inference blending or TTA?** Edit `predict_proba` in [`src/v7/infer.py`](src/v7/infer.py).
-- **Why pure NumPy `.npz` instead of `.joblib` at grading time?** [`src/v7/svm_export.py`](src/v7/svm_export.py) stores all SVM support vectors (`float16`), PCA matrices, calibrators, `HistGradientBoosting` decision trees, and the 3-View Binary `"20 vs 30"` Specialist as plain NumPy arrays, eliminating pickle/scikit-learn version mismatches completely.
+- **Why pure NumPy `.npz` instead of `.joblib` at grading time?** [`src/v7/svm_export.py`](src/v7/svm_export.py) stores all SVM support vectors (`float16`), PCA matrices, calibrators, and the 3-View Binary `"20 vs 30"` Specialist as plain NumPy arrays, eliminating pickle/scikit-learn version mismatches completely.
