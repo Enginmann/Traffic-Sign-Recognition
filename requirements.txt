@@ -1,8 +1,9 @@
-# Traffic Sign Recognition (V7) - Python 3.13, CPU only, classical CV/ML only.
-# Pinned to the exact versions tested with predict.py in a clean Python 3.13 venv.
-numpy==2.5.5
-scipy==1.18.1
-opencv-python-headless==5.1.0.95
-scikit-image==0.26.0
+# Traffic Sign Recognition (V10) - Python 3.13, CPU only, classical CV/ML only.
+# Pinned to the exact versions the model file was trained with and verified in a clean
+# Python 3.13 venv (pip install -r requirements.txt -> predict.py).
+# opencv 4.14 keeps cv2.HOGDescriptor in the main headless package (5.1 does not).
+numpy==2.1.3
+scipy==1.14.1
+opencv-python-headless==4.14.0.94
 scikit-learn==1.9.1
 joblib==1.6.0

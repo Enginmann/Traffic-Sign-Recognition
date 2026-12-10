@@ -1,7 +1,7 @@
 # ==============================================================================
-# Traffic Sign Recognition (V7) - Phase 0 submission .gitignore
+# Traffic Sign Recognition (V10) - final submission .gitignore
 # Only the files predict.py / training need are tracked.
-# The model predict.py loads (models/v7/model.npz) is explicitly tracked.
+# The model predict.py loads (models/v10/model.joblib) is explicitly tracked.
 # ==============================================================================
 
 # Python
@@ -45,16 +45,18 @@ features/
 # Models: ignore everything except the one model predict.py loads.
 # (models/* + re-include rules, NOT models/, or git can't re-include the file)
 models/*
-!models/v7/
-models/v7/*
-!models/v7/model.npz
+# V10: the model predict.py loads (MUST be committed - the autograder never trains)
+!models/v10/
+models/v10/*
+!models/v10/model.joblib
 
 # Not needed for the submission: old runs, experiments, tools, notebooks, archive
 archive/
-results/
-tools/
+results/*
+!results/v10/
 tests/
-docs/
+docs/*
+!docs/V10_DESIGN.md
 notebooks/
 *.ipynb
 .ipynb_checkpoints/
@@ -69,3 +71,10 @@ predictions*.csv
 !predictions_sample.csv
 evaluate_all.py
 Explanation.md
+
+# offline teacher-CNN weights (analysis only, never needed)
+dl_analysis/*.pt
+dl_analysis/*.npz
+
+/results
+/tools

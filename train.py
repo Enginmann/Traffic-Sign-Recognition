@@ -1,56 +1,44 @@
 #!/usr/bin/env python3
 """
-Traffic Sign Recognition - Model Training Entrypoint (Pipeline Version 7)
-Enforces Zero-Leakage Track-Aware Partitioning and Group-Scaled RBF-SVM Training.
+Re-train the model that predict.py loads (models/v10/model.joblib, V10 two-stage SVM with the
+signed-HOG + Haar + DoG digit specialist) from the class folders
+0/ 1/ 2/ 3/ 4/ (and any new integer-named folder, e.g. 5/). The autograder never trains.
 
-Produces:
-    models/v7/model.npz (Pickle-free pure NumPy inference bundle)
+    python train.py                  # build features (~1 min) + fit both SVMs (~1 min)
+    python train.py --cv             # sign-grouped 5-fold cross-validation report instead
+    python train.py --cv --repeats 10 --jobs 4   # 10 different 5-fold splits: mean +- std
+    python train.py --cv --loto --jobs 4         # leave-one-sign-out (232 runs, ~1 h)
+  (zero leakage: all frames + augmented twins of a physical sign stay on one side)
+
+  2-hour-task switches:
+    --speed 0,1,5      speed-limit classes handled by the digit specialist (default 0,1)
+    --geom-safe 5,6    classes whose MIRROR image is a different sign (turn left / right):
+                       their training twins are never mirrored
+
+Steps: 1) src.v10.build_dataset -> features/v10_train.npz   (1 clean + realistic twins per image)
+       2) src.v10.train         -> models/v10/model.joblib
 """
-
 import os
 import sys
-from pathlib import Path
+import argparse
+import subprocess
 
-curr_dir = Path(__file__).resolve().parent
-if str(curr_dir) not in sys.path:
-    sys.path.insert(0, str(curr_dir))
-
-from src.v7.train_v7 import train_v7_pipeline
-
-def main():
-    import argparse
-    parser = argparse.ArgumentParser(description="Train Traffic Sign Recognition Pipeline (V7)")
-    parser.add_argument("--features", default=None, help="Path to precomputed features .npz (defaults to features/features_v7_aug.npz)")
-    parser.add_argument("--test-ratio", type=float, default=0.20, help="Held-out track test ratio (default: 0.20)")
-    # NOTE ON THE SEED (train/test split of tracks)
-    # ---------------------------------------------
-    # The split is always by whole track: all 30 frames of one physical sign go to
-    # either the training set or the test set, never both. Splitting single frames
-    # would put near-identical images on both sides and inflate the test score.
-    #
-    # A fixed seed is still a random split: seed 42 draws the test tracks at random,
-    # it just draws the same ones every run. What matters is that the seed is chosen
-    # once, before looking at any results, and is never changed because of them.
-    # A constant seed also makes training reproducible: same seed -> same split,
-    # same model, same reported score.
-    #
-    # The logically correct order:
-    #   1. Choose the seed once and never change it because of results.
-    #   2. Compare ideas (a new feature, preprocessing step or parameter) with
-    #      grouped cross-validation on the TRAINING tracks only, not on the test set.
-    #      Picking whatever scores best on the test tracks would tune on the test set
-    #      and make its score optimistic.
-    #   3. Report the held-out test score once, at the end.
-    #   4. Optionally retrain the final model on all tracks (train + test), since
-    #      more data gives a better model; the score from step 3 stays the estimate.
-    #
-    # Note: class 0 has only 7 physical signs, so the test set holds just 1 of them.
-    # A single split says little about class 0; averaging over folds or several
-    # seeds is more reliable than any one split.
-    parser.add_argument("--seed", type=int, default=42, help="Random seed for the track split (default: 42)")
-    args = parser.parse_args()
-
-    train_v7_pipeline(features_path=args.features, test_ratio=args.test_ratio, seed=args.seed)
-
-if __name__ == "__main__":
-    main()
+HERE = os.path.dirname(os.path.abspath(__file__))
+ap = argparse.ArgumentParser()
+ap.add_argument("--cv", action="store_true")
+ap.add_argument("--repeats", default="1", help="with --cv: number of different 5-fold splits")
+ap.add_argument("--loto", action="store_true", help="with --cv: leave-one-sign-out")
+ap.add_argument("--jobs", default="1", help="with --cv: parallel train/test runs")
+ap.add_argument("--speed", default="0,1")
+ap.add_argument("--geom-safe", default="")
+ap.add_argument("--skip-features", action="store_true", help="reuse features/v10_train.npz")
+ap.add_argument("--out", default=os.path.join(HERE, "models", "v10", "model.joblib"))
+a = ap.parse_args()
+feat = os.path.join(HERE, "features", "v10_train.npz")
+py = sys.executable
+if not a.skip_features:
+    subprocess.check_call([py, "-m", "src.v10.build_dataset", "--out", feat, "--geom-safe", a.geom_safe], cwd=HERE)
+cmd = [py, "-m", "src.v10.train", "--data", feat, "--speed", a.speed, "--out", a.out]
+if a.cv:
+    cmd += ["--cv", "--repeats", a.repeats, "--jobs", a.jobs] + (["--loto"] if a.loto else [])
+subprocess.check_call(cmd, cwd=HERE)

@@ -1,8 +1,8 @@
-# Traffic Sign Recognition — Classical CV + Classical ML (Pipeline V7)
+# Traffic Sign Recognition — Classical CV + Classical ML (Pipeline V10)
 
 Given a cropped image of a German traffic sign, the system predicts one of 5 classes.
-It uses **only classical image processing and classical machine learning** (OpenCV, scikit-image,
-scikit-learn, NumPy). There is no deep learning and no pretrained network.
+It uses **only classical image processing and classical machine learning** (OpenCV, scikit-learn,
+NumPy, SciPy). There is no deep learning and no pretrained network.
 
 | Class | Sign | What it looks like |
 |:---:|---|---|
@@ -12,8 +12,14 @@ scikit-learn, NumPy). There is no deep learning and no pretrained network.
 | 3 | Priority at the next intersection | red-bordered triangle, black cross |
 | 4 | Go straight | solid blue disc, white upward arrow |
 
+**Technical report — every decision with its measured evidence, everything excluded and why, the
+prediction and training pipelines, confusion matrices and per-class results, Q&A and the 2-hour-task
+playbook: [docs/V10_DESIGN.md](docs/V10_DESIGN.md).**
+
 ---
-## 0. Team 
+
+## 0. Team
+
 | Name | Code |
 | :--- | :--- |
 | Emad Adham | 91240486 |
@@ -22,6 +28,7 @@ scikit-learn, NumPy). There is no deep learning and no pretrained network.
 | Mohamed Amir | 91240638 |
 
 ---
+
 ## 1. Quick start
 
 ```bash
@@ -29,218 +36,185 @@ pip install -r requirements.txt          # Python 3.13, CPU only
 python predict.py --input-dir <folder_with_png_images> --output-csv predictions.csv
 ```
 
-- Reads every `.png` file in `--input-dir`.
-- Writes `predictions.csv` with the header `file_name,class` and one row per image (class 0–4).
-- Loads the trained model from `models/v7/model.npz`, which is included in the repo. It never trains,
-  never downloads anything, and gives the same output on every run.
-- Takes roughly 40–50 ms per image on a laptop CPU.
+- Reads every `.png` file in `--input-dir` (everything else is ignored).
+- Writes `predictions.csv` with the header `file_name,class` and one row per `.png` (class 0–4);
+  an unreadable image gets class 1 instead of crashing the run.
+- Loads the trained model `models/v10/model.joblib` (18 MB, committed). It never trains, never
+  downloads anything and gives byte-identical output on every run.
+- About 9 ms per image on one CPU core (2,250 images in ~20 s).
+
+Retrain: `python train.py` (~3 min, needs the training folders `0/`–`4/`) · options: `--cv`, `--speed 0,1,5`, `--geom-safe 5,6`, `--skip-features`.
 
 ---
 
-## 2. Repository layout
+## 2. The pipeline
+
+### 2.1 Prediction pipeline (`predict.py`)
+
+```mermaid
+%%{init: {"theme": "dark", "themeVariables": {"fontFamily": "Segoe UI, Helvetica, Arial, sans-serif", "lineColor": "#8b949e", "edgeLabelBackground": "#161b22"}}}%%
+flowchart TD
+    subgraph INPUT["1. Input"]
+        direction TB
+        IN(["<b>Input image</b><br/>any .png: gray, RGB or RGBA, 8 or 16 bit"])
+        LD("<b>Load</b><br/>convert to 8-bit colour; unreadable file gives class 1")
+    end
+
+    subgraph PRE["2. Preprocessing"]
+        direction TB
+        MD("<b>Median filter 3x3</b><br/>only when salt-and-pepper noise is detected")
+        CR("<b>Crop and resize</b><br/>remove 8% border, scale to 48 x 48")
+        IL("<b>Illumination fix</b><br/>contrast stretch + CLAHE on lightness only")
+    end
+
+    subgraph FEAT["3. Feature extraction"]
+        direction TB
+        F1("<b>Sign features (2,224)</b><br/>HOG shape, colour rings,<br/>12x12 thumbnail, LPQ texture")
+    end
+
+    subgraph CLS["4. Classification"]
+        direction TB
+        S1{{"<b>Stage 1 SVM</b><br/>which of the 5 signs?"}}
+        subgraph SPEC["Stage 2: digit specialist"]
+            direction TB
+            F2("<b>Digit features (5,524)</b><br/>central digit area: signed HOG,<br/>Haar-like contrasts, DoG HOG")
+            S2{{"<b>Stage 2 SVM</b><br/>20 or 30?"}}
+        end
+    end
+
+    subgraph OUTP["5. Output"]
+        direction TB
+        O1(["<b>Class 2, 3 or 4</b><br/>No trucks, Priority, Go straight"])
+        O2(["<b>Class 1</b><br/>Speed 30"])
+        O3(["<b>Class 0</b><br/>Speed 20"])
+        OUT[("<b>predictions.csv</b><br/>file_name,class; one row per .png")]
+    end
+
+    IN --> LD --> MD --> CR --> IL --> F1 --> S1
+    S1 -- "other sign" --> O1
+    S1 -- "speed limit" --> F2 --> S2
+    S2 -- "score above -0.5" --> O2
+    S2 -- "score -0.5 or below" --> O3
+    O1 & O2 & O3 --> OUT
+
+    classDef io fill:#1f2937,stroke:#8b949e,stroke-width:1.5px,color:#e6edf3
+    classDef step fill:#0d2240,stroke:#58a6ff,stroke-width:1.5px,color:#e6edf3
+    classDef decide fill:#271a3f,stroke:#bc8cff,stroke-width:2px,color:#e6edf3
+    classDef result fill:#0f2a1c,stroke:#3fb950,stroke-width:1.5px,color:#e6edf3
+    class IN io
+    class LD,MD,CR,IL,F1,F2 step
+    class S1,S2 decide
+    class O1,O2,O3,OUT result
+    style INPUT fill:#161b22,stroke:#30363d,stroke-width:1px,color:#8b949e,stroke-dasharray:5 4
+    style PRE fill:#161b22,stroke:#30363d,stroke-width:1px,color:#8b949e,stroke-dasharray:5 4
+    style FEAT fill:#161b22,stroke:#30363d,stroke-width:1px,color:#8b949e,stroke-dasharray:5 4
+    style CLS fill:#161b22,stroke:#30363d,stroke-width:1px,color:#8b949e,stroke-dasharray:5 4
+    style SPEC fill:#1c1430,stroke:#6e40c9,stroke-width:1px,color:#d2a8ff
+    style OUTP fill:#161b22,stroke:#30363d,stroke-width:1px,color:#8b949e,stroke-dasharray:5 4
+    linkStyle default stroke:#8b949e,stroke-width:1.5px
+```
+
+Shapes: rounded box = processing step, hexagon = decision (SVM), pill = result, cylinder = output file.
+
+| Box | Why it is there |
+|---|---|
+| Median filter | removes noise dots, but runs only when needed so clean digits stay sharp |
+| Crop and resize | the sign fills the image and every image has the same size |
+| Illumination fix | handles dark, foggy, shadowed and glared images without changing colour |
+| Sign features | shape (HOG), colour, a blur-proof thumbnail and a blur-invariant texture (LPQ) |
+| Stage 1 SVM | RBF-SVM on 5 classes (scaled, group-weighted, PCA 200) |
+| Stage 2 SVM | 20 and 30 differ by one digit, so a second SVM looks only at the digits |
+| Threshold -0.5 | Speed 30 is 12x more common than Speed 20, so unsure cases go to 30 |
+
+### 2.2 Training pipeline (`train.py`)
+
+```mermaid
+%%{init: {"theme": "dark", "themeVariables": {"fontFamily": "Segoe UI, Helvetica, Arial, sans-serif", "lineColor": "#8b949e", "edgeLabelBackground": "#161b22"}}}%%
+flowchart LR
+    subgraph DATA["1. Data"]
+        R[("<b>Training images</b><br/>folders 0-4: 6,960 images<br/>of 232 physical signs")]
+    end
+
+    subgraph AUG["2. Augmentation"]
+        A("<b>Degraded copies</b><br/>2 per image<br/>(Speed 20: 20 copies)")
+    end
+
+    subgraph FEAT["3. Preprocessing + feature extraction"]
+        direction TB
+        P("<b>Preprocess + features</b><br/>exactly the same code<br/>as prediction")
+        M[["<b>Feature matrix</b><br/>24,660 samples<br/>x 7,748 features"]]
+    end
+
+    subgraph TRAIN["4. Training"]
+        direction TB
+        T1{{"<b>Stage 1 SVM</b><br/>all 5 classes"}}
+        T2{{"<b>Stage 2 SVM</b><br/>Speed 20 and 30 only"}}
+    end
+
+    subgraph SAVE["5. Model file"]
+        J[("<b>models/v10/model.joblib</b><br/>both SVMs + threshold")]
+    end
+
+    R --> A --> P --> M
+    R -- "clean image" --> P
+    M --> T1 --> J
+    M --> T2 --> J
+
+    classDef io fill:#1f2937,stroke:#8b949e,stroke-width:1.5px,color:#e6edf3
+    classDef step fill:#0d2240,stroke:#58a6ff,stroke-width:1.5px,color:#e6edf3
+    classDef decide fill:#271a3f,stroke:#bc8cff,stroke-width:2px,color:#e6edf3
+    classDef result fill:#0f2a1c,stroke:#3fb950,stroke-width:1.5px,color:#e6edf3
+    class R io
+    class A,P,M step
+    class T1,T2 decide
+    class J result
+    style DATA fill:#161b22,stroke:#30363d,stroke-width:1px,color:#8b949e,stroke-dasharray:5 4
+    style AUG fill:#161b22,stroke:#30363d,stroke-width:1px,color:#8b949e,stroke-dasharray:5 4
+    style FEAT fill:#161b22,stroke:#30363d,stroke-width:1px,color:#8b949e,stroke-dasharray:5 4
+    style TRAIN fill:#161b22,stroke:#30363d,stroke-width:1px,color:#8b949e,stroke-dasharray:5 4
+    style SAVE fill:#161b22,stroke:#30363d,stroke-width:1px,color:#8b949e,stroke-dasharray:5 4
+    linkStyle default stroke:#8b949e,stroke-width:1.5px
+```
+
+The degraded copies (blur, noise, dark light, glare, occlusion, rotation, zoom, JPEG, low
+resolution) teach the model what damaged signs look like.
+
+Every design decision was measured with this 5-fold cross-validation **grouped by physical sign**:
+all frames and twins of a sign stay on one side, so the model is always tested on signs it has
+never seen, both clean and with one unseen defect filter.
+
+---
+
+## 3. Results
+
+Weighted F1 re-weighted to the hidden test's class mix (60 / 720 / 660 / 420 / 390):
+
+| | V7 (Phase 0: 94.71) | V8 | V9 | **V10** |
+|---|---|---|---|---|
+| GTSRB official test (clean) | 99.69 | 99.96 | 99.96 | **99.96** |
+| Sign-grouped CV, unseen signs + one defect | – | 88.09 | 91.51 | **92.17** |
+
+Sign-grouped 5-fold CV of V10 (`python train.py --cv`): clean held-out images accuracy 98.53 %,
+weighted F1 98.52 %; with one defect filter 92.20 % / 92.17 %. Per-class tables and confusion
+matrices: [docs/V10_DESIGN.md](docs/V10_DESIGN.md) §10.
+
+---
+
+## 4. Repository layout
 
 ```
 predict.py                 # entry point used for grading (inference only)
-train.py                   # retrains the model and writes models/v7/model.npz
-requirements.txt
-models/v7/model.npz        # trained model: scaler + SVM + calibrator, pure NumPy (no pickle)
-pre/pipeline.py            # restoration chain used by the V_light view
-src/dataset.py             # track-aware train/test split
-src/v7/
-    preprocessing_v7.py    # the 3 preprocessing "views"
-    v7_modules.py          # helper descriptors (LPQ, core colour, ...)
-    features_v7.py         # 2,036-D feature vector
-    degradations.py        # synthetic camera defects used for training augmentation
-    extract_features.py    # builds the training feature file (clean + degraded copies)
-    train_v7.py            # scaling, SVM, calibration, held-out evaluation, export
-    eval_harness.py        # group scaling, bootstrap confidence intervals
-    svm_export.py          # exports the SVM to .npz and runs it with NumPy only
-    infer.py               # loads the .npz and predicts one image
-    robust_io.py           # safe image reading (gray / RGBA / 16-bit PNGs)
+train.py                   # retrains the model and writes models/v10/model.joblib
+requirements.txt           # pinned versions (Python 3.13, CPU only)
+models/v10/model.joblib    # trained two-stage model: scalers + PCA + RBF-SVMs + threshold
+docs/V10_DESIGN.md         # technical report (decisions, evidence, results)
+predictions_sample.csv     # example of the output format
+src/v10/
+    robust_io.py           # .png listing, safe image reading (gray / RGBA / 16-bit PNGs), CSV writing
+    preprocess.py          # gated median, 8 % crop, 48x48, LAB stretch + CLAHE
+    features.py            # HOG, colour rings, thumbnail, LPQ + digit features (signed HOG, Haar, DoG)
+    model.py               # Stage / TwoStageModel / Predictor, loads the model file
+    augment.py             # synthetic defects used for the training twins
+    build_dataset.py       # builds the training feature file (clean + degraded copies)
+    train.py               # fits both SVMs; --cv for sign-grouped cross-validation
 ```
-
----
-
-## 3. The pipeline
-
-```
- PNG image
-    │
-    ▼
- 1. Preprocessing   → 3 cleaned 48×48 versions ("views") of the sign
-    │
-    ▼
- 2. Features        → 2,036 numbers per view (shape, colour, digit strokes, texture)
-    │
-    ▼
- 3. Scaling         → standardise + re-weight feature groups so no group dominates
-    │
-    ▼
- 4. RBF-SVM         → 10 one-vs-one decisions between the 5 classes
-    │
-    ▼
- 5. Calibration     → decisions turned into class probabilities; views blended if the image is blurry
-    │
-    ▼
- class 0–4
-```
-
-### 3.1 Preprocessing: three complementary views
-
-Every image is first padded to a square (so it is never stretched) and resized to **48×48**.
-Then three cleaned versions are made, each aimed at a different kind of real-world damage:
-
-| View | Aimed at | Main steps |
-|---|---|---|
-| **V_light** (main view) | dark/bright images, colour casts, mild noise | gray-world white balance → LAB percentile contrast stretch → CLAHE on lightness → noise-gated bilateral filter → light unsharp mask |
-| **V_flat** | shadows and glare across the sign | single-scale Retinex: divide by a heavily blurred illumination estimate, then CLAHE |
-| **V_gated** | blur and heavy noise | colour-based ellipse rectification → noise level estimate → denoising whose strength depends on the noise level (Non-Local Means or bilateral) → Wiener deconvolution only when a blur kernel is detected confidently |
-
-"Gated" means a step only runs when a measurement says it is needed, so a clean image is not
-damaged by filters meant for a bad one.
-
-### 3.2 Features (2,036 per view)
-
-Each view is described by 14 groups of hand-crafted features:
-
-| Group | Dims | What it captures |
-|---|---:|---|
-| HOG (macro + mid scale) | 1,088 | overall edge layout: circle vs triangle, inner symbol |
-| HOG on the sign core | 600 | the inner glyph (digits, truck, cross, arrow) |
-| Coarse HOG (24×24, 16×16) | 160 | rough shape that survives blur |
-| Glyph gradients (left digit) | 51 | strokes of the first digit, the "2" vs "3" problem |
-| Digit base stroke | 8 | flat bottom of a "2" vs round bottom of a "3" |
-| LPQ texture | 64 | Local Phase Quantization, a texture code that blur barely changes |
-| Core colour fractions | 15 | how much red / blue / white / black is in the centre |
-| Colour moments | 6 | mean and spread of colour |
-| Spatial quadrants | 24 | the same cues per quadrant, so a partly covered sign still matches |
-| Annular rim | 6 | colour of the outer ring |
-| Radial profile | 6 | brightness from centre to edge |
-| Contour geometry | 4 | outer shape measurements |
-| Connected components | 3 | number and size of dark blobs in the centre |
-| Left–right symmetry | 1 | the arrow and triangle are symmetric, digits are not |
-
-### 3.3 Scaling
-
-The features are standardised (`StandardScaler`, fitted on training data only). Then each **group**
-gets a weight. Without this, the ~1,850 HOG numbers would drown out the few dozen colour and digit
-numbers. Weights are roughly 1/√(group size), with extra weight on the digit-stroke, core-HOG,
-core-colour and LPQ groups, because those separate the classes that are hardest to tell apart
-(20 vs 30).
-
-### 3.4 Classifier: RBF-SVM
-
-- A support vector machine with an RBF kernel (`C = 16`, `gamma = "scale"`), trained one-vs-one,
-  so it makes 10 pairwise decisions.
-- **Class imbalance:** class 0 has only 210 training images, against 2,220 for class 1. Class 0
-  gets double weight in the SVM, plus more augmented copies (see §4).
-
-### 3.5 Calibration and view blending
-
-- The SVM's raw decision values become probabilities through a logistic-regression (Platt)
-  calibrator.
-- The calibrator is fitted on **out-of-fold** decisions from 5-fold cross-validation grouped by
-  track. It therefore never sees decision values for images the SVM was trained on.
-- At prediction time V_light is always used.
-- A blur score is computed from the variance of the Laplacian divided by the image brightness. If
-  the image looks blurry, the probabilities from V_flat and V_gated are averaged in, weighted by
-  how blurry it is. This lets two views out-vote one view that was fooled.
-
-### 3.6 Export
-
-The scaler, group weights, support vectors and calibrator are saved as plain NumPy arrays in
-`models/v7/model.npz`. `predict.py` re-implements the SVM decision function in NumPy, so no pickle
-is loaded at grading time. After export, training checks that the NumPy predictions match
-scikit-learn's.
-
----
-
-## 4. Data and training
-
-**Training data:** the provided folders `0/ … 4/`, 6,960 images in total. Each physical sign was
-filmed as a **track** of 30 consecutive frames; the file name is `<gtsrb_id>_<track>_<frame>.png`.
-
-| Class | Images | Tracks |
-|:---:|---:|---:|
-| 0 | 210 | 7 |
-| 1 | 2,220 | 74 |
-| 2 | 2,010 | 67 |
-| 3 | 1,320 | 44 |
-| 4 | 1,200 | 40 |
-
-### Track-aware split (no leakage)
-
-The 30 frames of one track are almost identical: same sign, same background, same light. If the
-frames were shuffled one by one, near-copies of the test images would sit in the training set and
-the test score would be falsely high.
-
-So the split works on **whole tracks**:
-
-- For each class, 20% of its tracks are held out as the test set: 46 tracks, 1,380 images.
-- The other 80% are used for training.
-- No track appears on both sides. The code asserts this.
-
-The split uses a fixed seed (`--seed 42`), so **every training run uses the same split and gives the
-same model**. Choosing a different seed draws a different set of held-out tracks, but always whole
-tracks, never individual frames.
-
-### Augmentation
-
-`extract_features.py` adds synthetic camera defects to every training image:
-
-- **Kinds of defect:** blur, noise, JPEG, low light, glare, shadow, fog, rain, colour cast,
-  vignette, low resolution, perspective, occlusion and borders. Up to 3 are combined per copy.
-- **Number of copies:** each image gets 2 degraded copies; class 0 gets 6 because it has so few
-  images.
-- **Seeds:** each image has its own fixed random seed, so the augmented set is identical on every
-  run.
-
-### Retraining
-
-```bash
-python src/v7/extract_features.py     # builds features/features_v7_aug.npz (clean + degraded)
-python train.py                       # split, scale, SVM, calibration, evaluation, export
-```
-
-`train.py` prints the held-out test results and writes `models/v7/model.npz`.
-
----
-
-## 5. Results on the held-out test split
-
-These come from running `predict.py` on the clean images of the 46 held-out tracks (1,380 images).
-The model never saw these tracks during training.
-
-| Metric | Value |
-|---|---:|
-| Accuracy | 97.68% |
-| **Weighted F1** | **97.68%** |
-| Macro F1 | 97.82% |
-
-| Class | n | Precision | Recall | F1 |
-|---|---:|---:|---:|---:|
-| 0 Speed 20 | 30 | 93.8% | 100.0% | 96.8% |
-| 1 Speed 30 | 450 | 98.2% | 94.9% | 96.5% |
-| 2 No trucks | 390 | 95.0% | 98.2% | 96.6% |
-| 3 Priority | 270 | 99.6% | 99.6% | 99.6% |
-| 4 Go straight | 240 | 99.6% | 99.6% | 99.6% |
-
-Confusion matrix (rows = true class, columns = predicted class):
-
-```
-        0    1    2    3    4
-  0    30    0    0    0    0
-  1     2  427   20    1    0
-  2     0    6  383    0    1
-  3     0    1    0  269    0
-  4     0    1    0    0  239
-```
-
-### Limitations
-
-- **Class 0 is the weak point of the data.** It has only 7 physical signs, so only 1 track
-  (30 images) could be held out for testing. Its 100% recall here is measured on a single sign.
-- **The most common error is "30" predicted as "No trucks"** (20 images). Both are red rings with a
-  white centre, and they differ only in the inner symbol.
-- **Training and prediction differ slightly.** Training uses only V_light features, while
-  prediction blends in the other two views for blurry images.
