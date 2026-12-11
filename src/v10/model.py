@@ -107,4 +107,15 @@ class Predictor:
 
 def load_model(path=MODEL_PATH):
     import joblib
-    return Predictor(joblib.load(path))
+    # A model file trained before the code moved from src/v9 to src/v10 names its classes
+    # "src.v9.model.*": point that name at this module so the file can be loaded.
+    this = sys.modules[__name__]
+    sys.modules.setdefault("src.v9", sys.modules["src.v10"])
+    sys.modules.setdefault("src.v9.model", this)
+    model = joblib.load(path)
+    # Such a file also stores column positions of the old, longer feature vector: recompute
+    # them from the group names (no change for a model trained with the current code).
+    for stage in (model.main, model.spec):
+        if stage is not None:
+            stage.cols = columns_and_weights(stage.groups, stage.weights)[0]
+    return Predictor(model)
