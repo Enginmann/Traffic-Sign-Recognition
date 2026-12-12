@@ -56,14 +56,15 @@ REGIONS = {"centre": _R < 11,                  # pictogram / digits / arrow
 
 FEATURE_GROUPS = [("hog", 1764), ("color", 60), ("template", 144), ("lpq", 256),
                   ("digit_signed", 3528), ("haar_digit", 232), ("digit_dog", 1764),
-                  ("tri_signed", 3528), ("tri_haar", 232), ("tri_dog", 1764)]
+                  ("tri_signed", 3528), ("tri_haar", 232), ("tri_dog", 1764),
+                  ("blue", 45)]
 GROUP_SLICES, _i = {}, 0
 for _n, _d in FEATURE_GROUPS:
     GROUP_SLICES[_n] = slice(_i, _i + _d)
     _i += _d
 N_FEATURES = _i
 
-MAIN_GROUPS = ("hog", "color", "template", "lpq")
+MAIN_GROUPS = ("hog", "color", "template", "lpq", "blue")
 # digit shape ONLY: no colour, no outline (see model.py), so the specialist cannot learn the
 # 7 Speed-20 signs' lighting / background as a shortcut.
 SPEC_GROUPS = ("digit_signed", "haar_digit", "digit_dog")
@@ -78,7 +79,8 @@ TRI_BOX = (14, 44, 8, 40)
 # stage 2: signed HOG 1.0 : Haar 0.5 : DoG HOG 0.5            -> 50 % / 25 % / 25 %
 GROUP_WEIGHTS = {"hog": 0.40, "color": 0.14, "template": 0.14, "lpq": 0.14,
                  "digit_signed": 1.0, "haar_digit": 0.5, "digit_dog": 0.5,
-                 "tri_signed": 1.0, "tri_haar": 0.5, "tri_dog": 0.5}
+                 "tri_signed": 1.0, "tri_haar": 0.5, "tri_dog": 0.5,
+                 "blue": 0.14}
 
 
 def hog_features(gray):
@@ -104,6 +106,27 @@ def color_features(bgr):
                                S[m].mean(), V[m].mean(), V[m].std(),
                                (V[m] < 0.25).mean(), (S[m] < 0.15).mean()], np.float32))
     return np.concatenate(feats)                 # 3 x (12 + 8) = 60
+
+
+_RING = (_R >= 8) & (_R < 20)
+_TOP, _LEFT = _yy < 23.5, _xx < 23.5
+# whole disc + the 4 quarters of the ring (a shadow or glare rarely covers all four)
+BLUE_REGIONS = [_R < 20, _RING & _TOP & _LEFT, _RING & _TOP & ~_LEFT,
+                _RING & ~_TOP & _LEFT, _RING & ~_TOP & ~_LEFT]
+
+
+def blue_features(bgr):
+    """Blue-versus-red balance (b-r)/(b+g+r) per region: 5 percentiles + share of weakly /
+    clearly blue and red pixels. A ratio hardly changes when the photo gets darker, so it
+    still sees the blue disc of a dark 'Go straight' where the S*V hue histogram is empty."""
+    b, g, r = cv2.split(cv2.blur(bgr, (3, 3)).astype(np.float32))
+    o = (b - r) / (b + g + r + 15.0)
+    f = []
+    for m in BLUE_REGIONS:
+        v = o[m]
+        f.append(np.percentile(v, (10, 25, 50, 75, 90)))
+        f.append([(v > .03).mean(), (v > .10).mean(), (v < -.03).mean(), (v < -.10).mean()])
+    return np.concatenate(f).astype(np.float32)          # 5 x 9 = 45
 
 
 def template_features(gray):
@@ -202,5 +225,5 @@ def extract(bgr48):
                         lpq_features(gray), digit_signed_features(gray),
                         haar_digit_features(gray), digit_dog_features(gray),
                         digit_signed_features(gray, TRI_BOX), haar_digit_features(gray, TRI_BOX),
-                        digit_dog_features(gray, TRI_BOX)]).astype(np.float32)
+                        digit_dog_features(gray, TRI_BOX), blue_features(bgr48)]).astype(np.float32)
     return np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
