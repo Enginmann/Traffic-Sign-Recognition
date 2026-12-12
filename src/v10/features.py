@@ -55,7 +55,8 @@ REGIONS = {"centre": _R < 11,                  # pictogram / digits / arrow
            "outer": _R >= 20}                  # corners: background, triangle tips
 
 FEATURE_GROUPS = [("hog", 1764), ("color", 60), ("template", 144), ("lpq", 256),
-                  ("digit_signed", 3528), ("haar_digit", 232), ("digit_dog", 1764)]
+                  ("digit_signed", 3528), ("haar_digit", 232), ("digit_dog", 1764),
+                  ("tri_signed", 3528), ("tri_haar", 232), ("tri_dog", 1764)]
 GROUP_SLICES, _i = {}, 0
 for _n, _d in FEATURE_GROUPS:
     GROUP_SLICES[_n] = slice(_i, _i + _d)
@@ -66,11 +67,18 @@ MAIN_GROUPS = ("hog", "color", "template", "lpq")
 # digit shape ONLY: no colour, no outline (see model.py), so the specialist cannot learn the
 # 7 Speed-20 signs' lighting / background as a shortcut.
 SPEC_GROUPS = ("digit_signed", "haar_digit", "digit_dog")
+# 3 vs 6 (Priority / Uneven Road): the same three features on the inside of the triangle
+TRI_GROUPS = ("tri_signed", "tri_haar", "tri_dog")
+# Focus crops inside the 48x48 image (y0, y1, x0, x1) -- hyper-parameters, one per specialist.
+# TRI_BOX sits lower and wider than the digit box: arrow = rows 21-37, bumps = rows 32-38.
+DIGIT_BOX = (10, 38, 10, 38)
+TRI_BOX = (14, 44, 8, 40)
 # share of the RBF distance per group (renormalised over the groups a stage uses):
 # stage 1: shape 0.40 : colour 0.14 : template 0.14 : lpq 0.14 -> 49 % / 17 % / 17 % / 17 %
 # stage 2: signed HOG 1.0 : Haar 0.5 : DoG HOG 0.5            -> 50 % / 25 % / 25 %
 GROUP_WEIGHTS = {"hog": 0.40, "color": 0.14, "template": 0.14, "lpq": 0.14,
-                 "digit_signed": 1.0, "haar_digit": 0.5, "digit_dog": 0.5}
+                 "digit_signed": 1.0, "haar_digit": 0.5, "digit_dog": 0.5,
+                 "tri_signed": 1.0, "tri_haar": 0.5, "tri_dog": 0.5}
 
 
 def hog_features(gray):
@@ -128,14 +136,15 @@ def lpq_features(gray):
     return h / h.sum()
 
 
-def _core32(gray):
-    """Central 28x28 area (the digits) up-sampled to 32x32."""
-    return cv2.resize(np.ascontiguousarray(gray[10:38, 10:38]), (32, 32), interpolation=cv2.INTER_CUBIC)
+def _core32(gray, box=DIGIT_BOX):
+    """Focus crop (default: central 28x28 area, the digits) resized to 32x32."""
+    y0, y1, x0, x1 = box
+    return cv2.resize(np.ascontiguousarray(gray[y0:y1, x0:x1]), (32, 32), interpolation=cv2.INTER_CUBIC)
 
 
-def digit_signed_features(gray):
+def digit_signed_features(gray, box=DIGIT_BOX):
     """Signed-gradient HOG of the digit area (3528 dims)."""
-    return _HOGD_S.compute(_core32(gray)).ravel()
+    return _HOGD_S.compute(_core32(gray, box)).ravel()
 
 
 def dog(gray, s1=0.8, s2=2.4):
@@ -147,9 +156,9 @@ def dog(gray, s1=0.8, s2=2.4):
     return np.clip(d * 40 + 128, 0, 255).astype(np.uint8)
 
 
-def digit_dog_features(gray):
+def digit_dog_features(gray, box=DIGIT_BOX):
     """Digit HOG computed on the DoG image (1764 dims)."""
-    return _HOGD.compute(_core32(dog(gray))).ravel()
+    return _HOGD.compute(_core32(dog(gray), box)).ravel()
 
 
 def _haar(gray, scales):
@@ -181,9 +190,9 @@ def _haar(gray, scales):
     return np.clip(np.array(out, np.float32), -8, 8)
 
 
-def haar_digit_features(gray):
+def haar_digit_features(gray, box=DIGIT_BOX):
     """Haar-like features of the digit area, windows 8 and 16 px (232 dims)."""
-    return _haar(_core32(gray), (8, 16))
+    return _haar(_core32(gray, box), (8, 16))
 
 
 def extract(bgr48):
@@ -191,5 +200,7 @@ def extract(bgr48):
     gray = cv2.cvtColor(bgr48, cv2.COLOR_BGR2GRAY)
     v = np.concatenate([hog_features(gray), color_features(bgr48), template_features(gray),
                         lpq_features(gray), digit_signed_features(gray),
-                        haar_digit_features(gray), digit_dog_features(gray)]).astype(np.float32)
+                        haar_digit_features(gray), digit_dog_features(gray),
+                        digit_signed_features(gray, TRI_BOX), haar_digit_features(gray, TRI_BOX),
+                        digit_dog_features(gray, TRI_BOX)]).astype(np.float32)
     return np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)

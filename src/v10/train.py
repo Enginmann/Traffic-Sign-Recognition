@@ -38,7 +38,7 @@ from sklearn.metrics import f1_score, accuracy_score, confusion_matrix
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 from src.v10.model import Stage, TwoStageModel, MODEL_PATH          # noqa: E402
-from src.v10.features import MAIN_GROUPS, SPEC_GROUPS, GROUP_WEIGHTS  # noqa: E402
+from src.v10.features import MAIN_GROUPS, SPEC_GROUPS, TRI_GROUPS, GROUP_WEIGHTS  # noqa: E402
 
 MAIN_PCA, MAIN_C = 200, 10.0
 SPEC_PCA, SPEC_C = 150, 10.0
@@ -62,9 +62,9 @@ def fit_model(X, y, speed=SPEED, t=SPEC_T):
         s = np.isin(y, speed)
         spec = Stage(SPEC_GROUPS, GROUP_WEIGHTS, SPEC_PCA, SPEC_C).fit(X[s], y[s])
     tri = None
-    if set(TRIANGLES) <= set(y.tolist()):          # same symbol features as 20 vs 30
+    if set(TRIANGLES) <= set(y.tolist()):          # same features as 20 vs 30, on the triangle crop
         s = np.isin(y, TRIANGLES)
-        tri = Stage(SPEC_GROUPS, GROUP_WEIGHTS, SPEC_PCA, SPEC_C).fit(X[s], y[s])
+        tri = Stage(TRI_GROUPS, GROUP_WEIGHTS, SPEC_PCA, SPEC_C).fit(X[s], y[s])
     return TwoStageModel(main, spec, t, speed, tri)
 
 
