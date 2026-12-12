@@ -74,10 +74,13 @@ class TwoStageModel:
     """speed: the speed-limit classes handled by the digit specialist (default Speed 20, 30).
     2 speed classes -> output the 2nd one (Speed 30) when the specialist decision > t;
     t < 0 encodes the real class prior (Speed 30 is 12x more frequent than Speed 20).
-    3+ speed classes (2-hour task, e.g. a new Speed 50 folder) -> argmax of the specialist."""
+    3+ speed classes (2-hour task, e.g. a new Speed 50 folder) -> argmax of the specialist.
+    tri: second specialist for the two red-bordered triangles, 3 (Priority) vs 6 (Uneven Road).
+    They differ only in the inner symbol (tall arrow / two low bumps), like 20 vs 30."""
 
-    def __init__(self, main, spec, t=-0.5, speed=(0, 1)):
+    def __init__(self, main, spec, t=-0.5, speed=(0, 1), tri=None):
         self.main, self.spec, self.t, self.speed = main, spec, t, tuple(speed)
+        self.tri = tri
         self.classes_ = main.svm.classes_
 
     def predict(self, F):
@@ -89,6 +92,12 @@ class TwoStageModel:
                 ds = self.spec.decision(F[is_speed])
                 sc = self.spec.svm.classes_
                 c[is_speed] = np.where(ds > self.t, sc[1], sc[0]) if ds.ndim == 1 else sc[ds.argmax(1)]
+        tri = getattr(self, "tri", None)           # None in a Phase 1 model file
+        if tri is not None:
+            is_tri = np.isin(c, tri.svm.classes_)
+            if is_tri.any():
+                tc = tri.svm.classes_
+                c[is_tri] = np.where(tri.decision(F[is_tri]) > 0, tc[1], tc[0])
         return c
 
 
@@ -115,7 +124,7 @@ def load_model(path=MODEL_PATH):
     model = joblib.load(path)
     # Such a file also stores column positions of the old, longer feature vector: recompute
     # them from the group names (no change for a model trained with the current code).
-    for stage in (model.main, model.spec):
+    for stage in (model.main, model.spec, getattr(model, "tri", None)):
         if stage is not None:
             stage.cols = columns_and_weights(stage.groups, stage.weights)[0]
     return Predictor(model)

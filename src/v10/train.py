@@ -44,6 +44,7 @@ MAIN_PCA, MAIN_C = 200, 10.0
 SPEC_PCA, SPEC_C = 150, 10.0
 SPEC_T = -0.5
 SPEED = (0, 1)
+TRIANGLES = (3, 6)          # Priority vs Uneven Road: same outline and colours, other symbol
 DATA = os.path.join(ROOT, "features", "v10_train.npz")
 
 
@@ -60,7 +61,11 @@ def fit_model(X, y, speed=SPEED, t=SPEC_T):
     if len(speed) >= 2:
         s = np.isin(y, speed)
         spec = Stage(SPEC_GROUPS, GROUP_WEIGHTS, SPEC_PCA, SPEC_C).fit(X[s], y[s])
-    return TwoStageModel(main, spec, t, speed)
+    tri = None
+    if set(TRIANGLES) <= set(y.tolist()):          # same symbol features as 20 vs 30
+        s = np.isin(y, TRIANGLES)
+        tri = Stage(SPEC_GROUPS, GROUP_WEIGHTS, SPEC_PCA, SPEC_C).fit(X[s], y[s])
+    return TwoStageModel(main, spec, t, speed, tri)
 
 
 def cv_splits(y_real, tr_real, folds=5, repeats=1, loto=False):

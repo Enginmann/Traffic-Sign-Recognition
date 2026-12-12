@@ -31,7 +31,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, ROOT)
 from src.v10.preprocess import preprocess          # noqa: E402
 from src.v10.features import extract               # noqa: E402
-from src.v10.augment import random_degrade         # noqa: E402
+from src.v10.augment import random_degrade, geom_jitter   # noqa: E402
+from src.v10.ta_damage import ta_damage            # noqa: E402
 
 SEED = 2026
 TWINS = 2
@@ -58,6 +59,10 @@ def _work(args):
     out = [extract(preprocess(img))]
     for _ in range(K):
         out.append(extract(preprocess(random_degrade(img, rng, safe_geom=safe_geom))))
+    ta_rng = np.random.default_rng(seed + 10 ** 6)  # own stream: the copies above stay identical
+    for j in range(K):                             # K more copies with shadow / rain / sun flare
+        base = img if j % 2 == 0 else geom_jitter(img, ta_rng)
+        out.append(extract(preprocess(ta_damage(base, ta_rng))))
     # evaluation-only copy: one TA-suite filter (own seed, does not touch the twins' random stream).
     # tools/ is a local evaluation folder (not in the submission): without it, training still works
     # and only the "filtered" half of the --cv report is unavailable (it then repeats the clean image).
@@ -82,7 +87,7 @@ def main(out_path=None, workers=None, geom_safe=()):
     K = copies_per_class({c: len(f) for c, f in files.items()})
     tasks, i = [], 0
     for c, fs in files.items():
-        print(f"class {c}: {len(fs)} real x (1 + {K[c]}) = {len(fs) * (1 + K[c])} samples")
+        print(f"class {c}: {len(fs)} real x (1 + {K[c]} + {K[c]}) = {len(fs) * (1 + 2 * K[c])} samples")
         for f in fs:
             tasks.append((f, c, K[c], SEED + i, c in geom_safe, i)); i += 1
     workers = workers or max(1, min(8, (os.cpu_count() or 2) - 1))
