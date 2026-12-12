@@ -105,6 +105,20 @@ Both specialists see only a crop of the inner symbol, without outline or colour,
 | **Haar-like features** | Compare the brightness of neighbouring blocks; stable under noise and blur |
 | **HOG of a Difference of Gaussians** | Keeps details of stroke width and removes smooth shading |
 
+**How the two specialists differ.** They are two separate SVMs with the same design: the three features above, PCA with 150 components, and C = 10. Each is trained only on its own two classes and looks where those two signs differ.
+
+| | 20-vs-30 SVM | 3-vs-6 SVM |
+|---|---|---|
+| Runs when the main SVM answers | 0 or 1 | 3 or 6 |
+| Same in both signs | Red ring, white centre, the "0" | Red triangle, white centre |
+| Different | The digit "2" or "3" | An upright arrow or two low bumps |
+| Crop in the 48×48 image | Rows 10–38, columns 10–38 | Rows 14–44, columns 8–40 |
+| Why this crop | The digits are in the centre of the disc | The symbol sits low in the triangle, and the bumps are wide |
+| Training samples, with copies | 19,710 | 14,790 |
+| Decision threshold | −0.5: favours 30, which is far more common | 0: favours neither class |
+
+**Why not one specialist for all four classes?** The main SVM already separates discs from triangles well. Two small problems, each with its own crop, let each SVM concentrate on one difference. For 3 versus 6, the triangle crop scored 95.33 under extra damage, against 94.37 with the digit crop (section 8.2). We did not test a single four-class specialist.
+
 **Tried and rejected:** LBP (no consistent gain), SIFT / ORB / Harris (few stable keypoints on small blurred signs), and Hu moments (they need a clean segmentation).
 
 ## 7. Training with damaged copies

@@ -139,6 +139,21 @@ Shapes: rounded box = processing step, hexagon = decision (SVM), pill = result, 
 | 3-vs-6 SVM | both signs are the same red triangle, so a third SVM looks only at the symbol inside |
 | Threshold -0.5 | Speed 30 is 12x more common than Speed 20, so unsure cases go to 30 |
 
+#### The two specialist SVMs: 20 vs 30 and 3 vs 6
+
+They are two separate SVMs with the same feature types and settings. Each looks at a different part
+of the sign and is trained only on its own two classes.
+
+| | 20-vs-30 SVM | 3-vs-6 SVM |
+|---|---|---|
+| Runs when the main SVM says | 0 or 1 | 3 or 6 |
+| What is the same in both signs | red ring, white centre, the "0" | red triangle, white centre |
+| What it must tell apart | the digit "2" or "3" | an upright arrow or two low bumps |
+| Crop in the 48x48 image | `DIGIT_BOX`: rows 10-38, columns 10-38 (centre) | `TRI_BOX`: rows 14-44, columns 8-40 (lower and wider) |
+| Features | signed HOG + Haar-like + DoG HOG | the same three, on its own crop |
+| Training samples (with copies) | 19,710 | 14,790 |
+| Decision | score above -0.5 gives 30, because 30 is far more common | score above 0 gives 6 |
+
 ### 2.2 Training pipeline (`train.py`)
 
 ```mermaid
